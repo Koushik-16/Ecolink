@@ -21,7 +21,8 @@ The Windows app builds this same core. It uses the `store` feature, an SQLCipher
 it yet. After changing the core, run the tests of both apps, and never change protocol field numbers, close
 codes, the `ecolink:` prefix or the hash and exporter labels without updating both.
 
-Tests: `cargo test` in `core/` (add `--features store` for the database), and `./gradlew :app:testPlayDebugUnitTest`.
+Tests: `cargo test` in `core/` (add `--features store` for the database), `./gradlew :app:testPlayDebugUnitTest`, and with a device
+connected `./gradlew :app:connectedPlayDebugAndroidTest`.
 
 ## Try pairing with the PC
 
