@@ -11,7 +11,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
-import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -19,7 +18,7 @@ import com.example.ecolink.BuildConfig
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.DeviceInfo
 import com.example.ecolink.core.DeviceKind
-import com.example.ecolink.core.DeviceStatus
+import com.example.ecolink.core.FeatureMessage
 import com.example.ecolink.core.Node
 import com.example.ecolink.core.NodeConfig
 import com.example.ecolink.core.NodeEvent
@@ -30,6 +29,7 @@ import com.example.ecolink.wake.WakeAlert
 import com.example.ecolink.wake.WakeRadio
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +61,8 @@ class LinkManager @Inject constructor(
     private val store: DeviceStore,
     private val radio: WakeRadio,
     private val alert: WakeAlert,
+    private val ownStatus: OwnStatus,
+    private val features: Provider<Set<@JvmSuppressWildcards Feature>>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycle = Mutex()
@@ -104,12 +106,6 @@ class LinkManager @Inject constructor(
         }
     }
 
-    private val batteryReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            node?.setStatus(readBattery(intent))
-        }
-    }
-
     // Wi-Fi drops discovery packets without this lock. It costs battery, so it is
     // held only while a paired device is missing.
     private val multicastLock = context.getSystemService(WifiManager::class.java)
@@ -146,7 +142,7 @@ class LinkManager @Inject constructor(
                 val stopping = node ?: return@withLock
                 node = null
                 connectivity.unregisterNetworkCallback(networkCallback)
-                context.unregisterReceiver(batteryReceiver)
+                ownStatus.stop()
                 context.unregisterReceiver(bluetoothReceiver)
                 // Not closed: another thread may still hold it, and calls on a
                 // stopped node are harmless. The garbage collector frees it.
@@ -205,6 +201,8 @@ class LinkManager @Inject constructor(
             bindAddress = "0.0.0.0",
             discovery = true,
             wakeMacs = emptyList(),
+            features = abilities(),
+            receiveFolder = receiveFolder.path,
         )
         // Set before starting, because the first events can arrive immediately.
         _state.value = LinkState(LinkStatus.Running, saved.peers.map { LinkedDevice(it) })
@@ -213,17 +211,16 @@ class LinkManager @Inject constructor(
                 events.trySend(event)
             }
         }
-        node = Node.start(config, saved.identity, saved.peers, listener)
+        val started = Node.start(config, saved.identity, saved.peers, listener)
+        node = started
+        features.get().forEach { it.onStart(started) }
         val localNetworks = NetworkRequest.Builder()
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .build()
         connectivity.registerNetworkCallback(localNetworks, networkCallback)
-        // Android repeats the latest battery state right after registering.
-        context.registerReceiver(
-            batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED,
-        )
+        ownStatus.start(::abilities) { node?.setStatus(it) }
         context.registerReceiver(
             bluetoothReceiver,
             IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
@@ -253,23 +250,41 @@ class LinkManager @Inject constructor(
             }
             else -> Unit
         }
+        for (feature in features.get()) {
+            try {
+                feature.onEvent(event)
+            } catch (e: Exception) {
+                // One broken feature must not stop the others.
+                Log.e(TAG, "${feature.javaClass.simpleName} failed", e)
+            }
+        }
     }
 
-    private suspend fun <T> withNode(action: (Node) -> T): T = withContext(Dispatchers.IO) {
+    /** Sends a message if the device is connected. Never starts the link. */
+    fun send(deviceId: String, message: FeatureMessage): Boolean = try {
+        val running = node
+        running?.send(deviceId, message)
+        running != null
+    } catch (_: CoreException) {
+        false
+    }
+
+    private fun abilities() = features.get().flatMap { it.abilities }.distinct().sorted()
+
+    /** Tells other devices what this one can do now, after the user allowed or forbade something. */
+    fun refreshAbilities() = ownStatus.refresh()
+
+    /** The running node, or null. Does not start anything. */
+    val current: Node? get() = node
+
+    /** Runs [action] in the background with the running node, starting the link if necessary. */
+    suspend fun <T> withNode(action: (Node) -> T): T = withContext(Dispatchers.IO) {
         // The user may have stopped the link from its notification. Only the open
         // app gets here, so starting the service is allowed.
         if (state.value.status == LinkStatus.Stopped) LinkService.start(context)
         state.first { it.status != LinkStatus.Stopped }
         val running = lifecycle.withLock { node } ?: throw CoreException.Stopped()
         action(running)
-    }
-
-    private fun readBattery(intent: Intent): DeviceStatus {
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        val percent = if (level >= 0 && scale > 0) (level * 100 / scale).toUByte() else null
-        val charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-        return DeviceStatus(percent, charging)
     }
 
     private fun describeThisDevice() = DeviceInfo(

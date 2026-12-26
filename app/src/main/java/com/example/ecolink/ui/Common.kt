@@ -2,28 +2,45 @@ package com.example.ecolink.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.example.ecolink.R
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.DeviceKind
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackBar(@StringRes title: Int, onBack: () -> Unit) {
+fun BackBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
-        title = { Text(stringResource(title)) },
+        title = { Text(title) },
+        actions = actions,
         navigationIcon = {
             IconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back))
             }
         },
+    )
+}
+
+/** Explains an empty list or how to use a full one. */
+@Composable
+fun Hint(@StringRes text: Int) {
+    Text(
+        stringResource(text),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(16.dp),
     )
 }
 
@@ -46,5 +63,6 @@ val CoreException.explanation: Int
         is CoreException.CodeExpired -> R.string.error_expired
         is CoreException.Rejected -> R.string.error_rejected
         is CoreException.NoNetwork -> R.string.error_network
+        is CoreException.SecondPc -> R.string.error_second_pc
         else -> R.string.error_other
     }

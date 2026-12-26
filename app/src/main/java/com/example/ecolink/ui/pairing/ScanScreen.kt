@@ -127,7 +127,7 @@ fun ScanScreen(onClose: () -> Unit, model: ScanViewModel = hiltViewModel()) {
     val askCamera = rememberPermissionRequest(Manifest.permission.CAMERA) { hasCamera = it }
     var pasting by remember { mutableStateOf(false) }
 
-    Scaffold(topBar = { BackBar(R.string.scan_title, onClose) }) { insets ->
+    Scaffold(topBar = { BackBar(stringResource(R.string.scan_title), onClose) }) { insets ->
         Column(
             modifier = Modifier.fillMaxSize().padding(insets),
             horizontalAlignment = Alignment.CenterHorizontally,

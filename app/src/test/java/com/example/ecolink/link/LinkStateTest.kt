@@ -16,7 +16,7 @@ class LinkStateTest {
         "id-desk", "Desk", DeviceKind.PC, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(),
     )
     private val paired = LinkState(LinkStatus.Running).after(NodeEvent.Paired(desk))
-    private val connected = paired.after(NodeEvent.SessionUp("id-desk", "192.168.1.5:47800"))
+    private val connected = paired.after(NodeEvent.SessionUp("id-desk", "192.168.1.5:47800", listOf("files")))
 
     @Test
     fun `a session connects and disconnects its device`() {
@@ -48,11 +48,11 @@ class LinkStateTest {
 
     @Test
     fun `battery status lasts as long as the connection`() {
-        val status = DeviceStatus(80u, charging = true)
+        val status = DeviceStatus(80u, charging = true, storageFree = 1u, storageTotal = 2u, headphones = "", features = emptyList())
         val known = connected.after(NodeEvent.Status("id-desk", status))
         assertEquals(status, known.devices.single().status)
         assertNull(paired.after(NodeEvent.Status("id-desk", status)).devices.single().status)
-        val again = known.after(NodeEvent.SessionUp("id-desk", "192.168.1.6:47800"))
+        val again = known.after(NodeEvent.SessionUp("id-desk", "192.168.1.6:47800", emptyList()))
         assertNull(again.devices.single().status)
     }
 

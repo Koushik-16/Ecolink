@@ -10,6 +10,8 @@ data class LinkedDevice(
     val address: String? = null,
     val latencyMs: Int? = null,
     val status: DeviceStatus? = null,
+    /** What the connected device can do; see `NodeConfig.features` in the core. */
+    val features: Set<String> = emptySet(),
 ) {
     val isConnected: Boolean get() = address != null
 }
@@ -31,16 +33,17 @@ data class LinkState(
         is NodeEvent.PeerRemoved ->
             copy(devices = devices.filterNot { it.peer.deviceId == event.deviceId })
         is NodeEvent.SessionUp ->
-            update(event.deviceId) { LinkedDevice(it.peer, event.address) }
+            update(event.deviceId) { LinkedDevice(it.peer, event.address, features = event.features.toSet()) }
         is NodeEvent.SessionDown -> update(event.deviceId) { LinkedDevice(it.peer) }
         is NodeEvent.Status -> update(event.deviceId) {
-            if (it.isConnected) it.copy(status = event.status) else it
+            val current = event.status.features.toSet().ifEmpty { it.features }
+            if (it.isConnected) it.copy(status = event.status, features = current) else it
         }
         is NodeEvent.Latency -> update(event.deviceId) {
             // A late measurement must not bring a closed connection back.
             if (it.isConnected) it.copy(latencyMs = event.rttMs.toInt()) else it
         }
-        is NodeEvent.CodeClosed, is NodeEvent.WakeUp -> this
+        else -> this
     }
 
     private fun withPeer(peer: PeerRecord): LinkState =

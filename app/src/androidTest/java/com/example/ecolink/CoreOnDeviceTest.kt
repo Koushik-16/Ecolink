@@ -32,7 +32,8 @@ class CoreOnDeviceTest {
         val node = Node.start(
             NodeConfig(
                 DeviceInfo(name, kind, "Test", "1"), 0u, "127.0.0.1",
-                discovery = false, wakeMacs = emptyList(),
+                discovery = false, wakeMacs = emptyList(), features = emptyList(),
+                receiveFolder = null,
             ),
             identity, emptyList(), this,
         )

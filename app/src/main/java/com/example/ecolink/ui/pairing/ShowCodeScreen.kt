@@ -110,7 +110,7 @@ fun ShowCodeScreen(onClose: () -> Unit, model: ShowCodeViewModel = hiltViewModel
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(state) { if (state == CodeState.Paired) onClose() }
 
-    Scaffold(topBar = { BackBar(R.string.show_title, onClose) }) { insets ->
+    Scaffold(topBar = { BackBar(stringResource(R.string.show_title), onClose) }) { insets ->
         Column(
             modifier = Modifier
                 .fillMaxSize()

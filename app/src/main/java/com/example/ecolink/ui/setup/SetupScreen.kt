@@ -160,7 +160,7 @@ fun SetupScreen(onDone: () -> Unit) {
 }
 
 @Composable
-private fun Step(title: String, text: String, button: String, done: Boolean, onClick: () -> Unit) {
+internal fun Step(title: String, text: String, button: String, done: Boolean, onClick: () -> Unit) {
     Card {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
