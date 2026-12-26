@@ -30,4 +30,10 @@ pub enum CoreError {
     Stopped,
     #[error("this device is not paired")]
     NotPaired,
+    #[error("the device is not connected")]
+    NotConnected,
+    #[error("the message is too large")]
+    TooLarge,
+    #[error("the file could not be used: {reason}")]
+    File { reason: String },
 }

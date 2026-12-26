@@ -78,6 +78,10 @@ pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
     bytes
 }
 
+pub(crate) fn random_id() -> String {
+    random_bytes::<16>().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Device ids are derived from the public key, so a device cannot claim the id
 /// of another one.
 pub(crate) fn device_id(sign_public: &[u8; 32]) -> String {

@@ -64,6 +64,11 @@ fn transport() -> Arc<TransportConfig> {
     // A dead link must be noticed fast enough to reconnect within 15 s.
     transport.keep_alive_interval(Some(Duration::from_secs(4)));
     transport.max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(12)).unwrap()));
+    // Room for a full-speed file transfer on fast Wi-Fi.
+    transport.stream_receive_window((8u32 * 1024 * 1024).into());
+    transport.receive_window((32u32 * 1024 * 1024).into());
+    transport.send_window(16 * 1024 * 1024);
+    transport.max_concurrent_bidi_streams(256u32.into());
     Arc::new(transport)
 }
 

@@ -2,12 +2,13 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use quinn::{Connection, ConnectionError, Endpoint, EndpointConfig, Incoming, RecvStream, SendStream, VarInt};
 use tokio::runtime::{Handle, Runtime};
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, mpsc as queue, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -15,8 +16,17 @@ use crate::identity::{Identity, device_id};
 use crate::model::clean_text;
 use crate::pairing::{ActiveOffer, OfferCheck, ProofBinding, ScannedOffer, make_proof};
 use crate::proto::{self, envelope::Body, pair_response};
+use crate::browse::{self, FileProvider};
+use crate::media::{self, IncomingStreams, MediaReceiver, MediaSender, StreamKind};
+use crate::proto::app_message::FeatureMessage;
+use crate::proto::browse_request::Request;
+use crate::proto::browse_response::Response;
+use crate::proto::stream_control::StreamAction;
+use crate::proto::stream_header::Content;
+use crate::proto::{DeviceStatus, FolderPage, StreamInfo};
+use crate::transfer::{self, FileSource, Transfer, Transfers, Wish};
 use crate::{
-    CoreError, DeviceInfo, DeviceKind, DeviceStatus, PairingCode, PeerRecord, WakeCall, discovery, net, tls, wake, wire,
+    CoreError, DeviceInfo, DeviceKind, PairingCode, PeerRecord, WakeCall, discovery, net, tls, wake, wire,
 };
 
 const PROTOCOL_VERSION: u32 = 1;
@@ -26,6 +36,8 @@ const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// A session shorter than this does not reset the reconnect delay.
 const STABLE_SESSION: Duration = Duration::from_secs(10);
+/// Reading a large folder or a video thumbnail can take a while.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
 /// Connections that have not yet proved they belong to a paired device.
 const MAX_GREETINGS: usize = 16;
@@ -50,6 +62,12 @@ pub struct NodeConfig {
     pub discovery: bool,
     /// MAC addresses for Wake-on-LAN. Only a PC has a use for this.
     pub wake_macs: Vec<Vec<u8>>,
+    /// What this device can do for others, so they can hide the rest: `files`,
+    /// `browse`, `clipboard`, `notifications`, `player`, `calls`, `dialer`,
+    /// `screen`, `camera`, `system_audio`, `microphone`, `speaker`, `input`.
+    pub features: Vec<String>,
+    /// Received files are saved here. `None`: files are refused.
+    pub receive_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -70,12 +88,20 @@ pub enum NodeEvent {
     PeerRemoved { device_id: String },
     /// The shown code was closed after too many wrong attempts.
     CodeClosed,
-    SessionUp { device_id: String, address: String },
+    SessionUp { device_id: String, address: String, features: Vec<String> },
     SessionDown { device_id: String, reason: DisconnectReason },
     Latency { device_id: String, rtt_ms: u32 },
     Status { device_id: String, status: DeviceStatus },
     /// The user calls this device from another one: ring.
     WakeUp { device_id: String },
+    Message { device_id: String, message: FeatureMessage },
+    /// Progress or a new state of a file transfer in either direction.
+    Transfer { transfer: Transfer },
+    /// Another device asks to start, stop or change a live stream.
+    StreamControl { device_id: String, kind: StreamKind, action: StreamAction },
+    /// A live stream arrives. Get it with `Node::take_stream`.
+    StreamStarted { device_id: String, stream_id: u64, kind: StreamKind, info: StreamInfo },
+    StreamEnded { device_id: String, stream_id: u64, kind: StreamKind },
 }
 
 /// Receives events on a background thread. Must return quickly and must not
@@ -134,6 +160,11 @@ impl Node {
             identity,
             device: config.device,
             wake_macs: wake::clean_macs(&config.wake_macs),
+            features: config.features,
+            receive_folder: config.receive_folder.map(PathBuf::from),
+            transfers: Transfers::default(),
+            file_provider: Mutex::default(),
+            incoming_streams: IncomingStreams::default(),
             bind_address,
             endpoint: Mutex::new(Some(endpoint)),
             listener,
@@ -149,6 +180,9 @@ impl Node {
             wake_change: watch::Sender::new(()),
         });
         runtime.spawn(inner.clone().accept_loop());
+        if let Some(folder) = &inner.receive_folder {
+            runtime.spawn(transfer::clean_staging(folder.clone()));
+        }
         let ids: Vec<String> = lock(&inner.peers).keys().cloned().collect();
         for id in ids {
             inner.spawn_link(id, None);
@@ -175,7 +209,11 @@ impl Node {
 
     /// Shares the battery state with connected devices.
     pub fn set_status(&self, status: DeviceStatus) {
-        self.inner.status.send_if_modified(|s| std::mem::replace(s, status) != status);
+        self.inner.status.send_if_modified(|current| {
+            let changed = *current != status;
+            *current = status;
+            changed
+        });
     }
 
     /// Creates a fresh single-use pairing code and cancels the previous one.
@@ -206,16 +244,8 @@ impl Node {
         if offer.sign_public == self.inner.identity.sign_public {
             return Err(CoreError::OwnCode);
         }
-        let (done, result) = mpsc::channel();
-        {
-            let runtime = lock(&self.runtime);
-            let inner = self.inner.clone();
-            runtime.as_ref().ok_or(CoreError::Stopped)?.spawn(async move {
-                let _ = done.send(inner.pair(offer).await);
-            });
-        }
-        // The sender is dropped without a result when the node stops.
-        result.recv().unwrap_or(Err(CoreError::Stopped))
+        let inner = self.inner.clone();
+        self.run(inner.pair(offer))?
     }
 
     /// Calls a paired device so that it rings, even if it is asleep. The caller
@@ -250,6 +280,119 @@ impl Node {
         self.inner.network_change.send_replace(());
     }
 
+    /// Sends a message to a connected device. Messages arrive in order, except
+    /// large ones with pictures.
+    pub fn send(&self, device_id: String, message: FeatureMessage) -> Result<(), CoreError> {
+        let message = proto::AppMessage { feature_message: Some(message) };
+        if prost::Message::encoded_len(&message) + 64 <= wire::MAX_CONTROL_FRAME {
+            return self.inner.send_control(&device_id, Body::App(message));
+        }
+        if prost::Message::encoded_len(&message) + 64 > wire::MAX_LARGE_FRAME {
+            return Err(CoreError::TooLarge);
+        }
+        let connection = self.inner.connection(&device_id)?;
+        self.spawn(async move {
+            let Ok((mut send, _receive)) = connection.open_bi().await else { return };
+            let header = proto::StreamHeader { content: Some(Content::Message(message)) };
+            if wire::send_frame(&mut send, &header).await.is_ok() {
+                let _ = send.finish();
+                let _ = send.stopped().await;
+            }
+        })
+    }
+
+    /// Queues a file for a paired device and returns the transfer id. If the
+    /// device is not connected, the transfer waits for it.
+    pub fn send_file(&self, device_id: String, source: FileSource) -> Result<String, CoreError> {
+        self.require_running()?;
+        if !lock(&self.inner.peers).contains_key(&device_id) {
+            return Err(CoreError::NotPaired);
+        }
+        transfer::send_file(&self.inner, device_id, source)
+    }
+
+    /// Stops a transfer in either direction for good.
+    pub fn cancel_transfer(&self, transfer_id: String) {
+        transfer::cancel(&self.inner, &transfer_id);
+    }
+
+    /// Pauses an outgoing transfer.
+    pub fn pause_transfer(&self, transfer_id: String) {
+        self.inner.transfers.wish(&transfer_id, Wish::Pause);
+    }
+
+    pub fn resume_transfer(&self, transfer_id: String) {
+        self.inner.transfers.wish(&transfer_id, Wish::Run);
+    }
+
+    /// Lets paired devices look through files of this device.
+    pub fn set_file_provider(&self, provider: Option<Arc<dyn FileProvider>>) {
+        *lock(&self.inner.file_provider) = provider;
+    }
+
+    /// Lists a folder of another device; "" is the top level. Blocks.
+    pub fn browse_folder(
+        &self,
+        device_id: String,
+        folder: String,
+        offset: u32,
+        limit: u32,
+    ) -> Result<FolderPage, CoreError> {
+        let request = Request::List(proto::ListFolder { folder, offset, limit });
+        match self.ask(&device_id, request)? {
+            Response::Page(page) => Ok(page),
+            _ => Err(CoreError::File { reason: "unsupported".into() }),
+        }
+    }
+
+    /// A small JPEG or PNG of a file on another device. Blocks.
+    pub fn thumbnail(&self, device_id: String, file_id: String, size: u32) -> Result<Vec<u8>, CoreError> {
+        let request = Request::Thumbnail(proto::ThumbnailRequest { id: file_id, size });
+        match self.ask(&device_id, request)? {
+            Response::Data(data) => Ok(data),
+            _ => Err(CoreError::File { reason: "unsupported".into() }),
+        }
+    }
+
+    /// Asks another device to send a file, which arrives as a normal transfer. Blocks.
+    pub fn fetch_file(&self, device_id: String, file_id: String) -> Result<(), CoreError> {
+        self.ask(&device_id, Request::Fetch(file_id)).map(|_| ())
+    }
+
+    /// Deletes a file on another device. Blocks.
+    pub fn delete_file(&self, device_id: String, file_id: String) -> Result<(), CoreError> {
+        self.ask(&device_id, Request::Delete(file_id)).map(|_| ())
+    }
+
+    /// Asks another device to start, stop or change a live stream.
+    pub fn control_stream(
+        &self,
+        device_id: String,
+        kind: StreamKind,
+        action: StreamAction,
+    ) -> Result<(), CoreError> {
+        let control = proto::StreamControl { kind: kind.to_proto(), stream_action: Some(action) };
+        self.inner.send_control(&device_id, Body::Stream(control))
+    }
+
+    /// Starts sending a live stream. Blocks shortly.
+    pub fn open_stream(
+        &self,
+        device_id: String,
+        kind: StreamKind,
+        info: StreamInfo,
+    ) -> Result<Arc<MediaSender>, CoreError> {
+        let connection = self.inner.connection(&device_id)?;
+        let inner = self.inner.clone();
+        self.run(async move { media::open(&inner, connection, kind, info).await })?
+            .ok_or(CoreError::ConnectionLost)
+    }
+
+    /// The stream announced by `NodeEvent::StreamStarted`. Works once per stream.
+    pub fn take_stream(&self, stream_id: u64) -> Option<Arc<MediaReceiver>> {
+        self.inner.incoming_streams.take(stream_id)
+    }
+
     /// Tells connected devices that this one is leaving and frees the network.
     pub fn stop(&self) {
         let Some(runtime) = lock(&self.runtime).take() else { return };
@@ -270,6 +413,39 @@ impl Node {
     }
 }
 
+impl Node {
+    fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) -> Result<(), CoreError> {
+        lock(&self.runtime).as_ref().ok_or(CoreError::Stopped)?.spawn(task);
+        Ok(())
+    }
+
+    fn require_running(&self) -> Result<(), CoreError> {
+        lock(&self.runtime).as_ref().map(|_| ()).ok_or(CoreError::Stopped)
+    }
+
+    /// Runs a task on the core's threads and waits for it.
+    fn run<T: Send + 'static>(
+        &self,
+        task: impl Future<Output = T> + Send + 'static,
+    ) -> Result<T, CoreError> {
+        let (done, result) = mpsc::channel();
+        self.spawn(async move {
+            let _ = done.send(task.await);
+        })?;
+        // The sender is dropped without a result when the node stops.
+        result.recv().map_err(|_| CoreError::Stopped)
+    }
+
+    fn ask(&self, device_id: &str, request: Request) -> Result<Response, CoreError> {
+        let connection = self.inner.connection(device_id)?;
+        self.run(async move {
+            timeout(ANSWER_TIMEOUT, browse::ask(connection, request))
+                .await
+                .unwrap_or(Err(CoreError::ConnectionLost))
+        })?
+    }
+}
+
 impl Drop for Node {
     fn drop(&mut self) {
         self.stop();
@@ -281,6 +457,11 @@ pub(crate) struct Inner {
     pub(crate) identity: Identity,
     device: DeviceInfo,
     wake_macs: Vec<Vec<u8>>,
+    features: Vec<String>,
+    pub(crate) receive_folder: Option<PathBuf>,
+    pub(crate) transfers: Transfers,
+    pub(crate) file_provider: Mutex<Option<Arc<dyn FileProvider>>>,
+    pub(crate) incoming_streams: IncomingStreams,
     bind_address: Ipv4Addr,
     pub(crate) port: u16,
     /// Taken when the node stops.
@@ -289,7 +470,7 @@ pub(crate) struct Inner {
     pub(crate) tasks: Handle,
     // Lock order: peers, then sessions, then links. Events are sent unlocked.
     peers: Mutex<HashMap<String, PeerRecord>>,
-    sessions: Mutex<HashMap<String, Connection>>,
+    sessions: Mutex<HashMap<String, Session>>,
     links: Mutex<HashMap<String, Link>>,
     offer: Mutex<Option<ActiveOffer>>,
     session_change: watch::Sender<()>,
@@ -298,6 +479,12 @@ pub(crate) struct Inner {
     /// Wake-up calls that have not been delivered yet.
     wake_calls: Mutex<HashMap<String, Instant>>,
     wake_change: watch::Sender<()>,
+}
+
+struct Session {
+    connection: Connection,
+    /// Messages for the control stream.
+    outbox: queue::UnboundedSender<Body>,
 }
 
 /// The task that keeps one device connected.
@@ -314,6 +501,7 @@ struct Established {
     // Closing it ends the session.
     send: SendStream,
     receive: RecvStream,
+    features: Vec<String>,
 }
 
 enum DialError {
@@ -322,7 +510,31 @@ enum DialError {
 }
 
 impl Inner {
-    fn emit(&self, event: NodeEvent) {
+    fn connection(&self, id: &str) -> Result<Connection, CoreError> {
+        lock(&self.sessions).get(id).map(|s| s.connection.clone()).ok_or(CoreError::NotConnected)
+    }
+
+    fn send_control(&self, id: &str, body: Body) -> Result<(), CoreError> {
+        let sessions = lock(&self.sessions);
+        let session = sessions.get(id).ok_or(CoreError::NotConnected)?;
+        session.outbox.send(body).map_err(|_| CoreError::NotConnected)
+    }
+
+    /// Waits until a device is connected. `None` if it is no longer paired.
+    pub(crate) async fn wait_for_session(&self, id: &str) -> Option<Connection> {
+        let mut change = self.session_change.subscribe();
+        loop {
+            if let Ok(connection) = self.connection(id) {
+                return Some(connection);
+            }
+            if !lock(&self.peers).contains_key(id) {
+                return None;
+            }
+            change.changed().await.ok()?;
+        }
+    }
+
+    pub(crate) fn emit(&self, event: NodeEvent) {
         self.listener.on_event(event);
     }
 
@@ -335,6 +547,7 @@ impl Inner {
             app_version: clean_text(&self.device.app_version),
             listen_port: self.port.into(),
             wake_macs: self.wake_macs.clone(),
+            features: self.features.clone(),
         }
     }
 
@@ -374,15 +587,18 @@ impl Inner {
         let key = tls::peer_key(&connection)?;
         let id = device_id(&key);
         let (mut send, mut receive) = connection.accept_bi().await.ok()?;
+        let features;
         match wire::receive(&mut receive).await.ok()? {
             Some(Body::Hello(hello)) => {
                 if !self.update_peer(&id, &hello, connection.remote_address().ip()) {
                     connection.close(CLOSE_NOT_PAIRED, b"");
                     return None;
                 }
+                features = hello.features;
                 wire::send(&mut send, Body::Hello(self.hello())).await.ok()?;
             }
             Some(Body::PairRequest(request)) => {
+                features = request.hello.as_ref().map(|h| h.features.clone()).unwrap_or_default();
                 match self.accept_pairing(&connection, key, request) {
                     Ok(peer) => {
                         let accepted = proto::PairAccepted {
@@ -408,7 +624,7 @@ impl Inner {
                 return None;
             }
         }
-        Some(Established { device_id: id, connection, send, receive })
+        Some(Established { device_id: id, connection, send, receive, features })
     }
 
     fn accept_pairing(
@@ -515,6 +731,7 @@ impl Inner {
             connection: connection.clone(),
             send,
             receive,
+            features: hello.features,
         };
         Ok((peer, session))
     }
@@ -612,28 +829,45 @@ impl Inner {
             return Err(if refused { DialError::NotPaired } else { DialError::Failed });
         };
         self.update_peer(&peer.device_id, &hello, connection.remote_address().ip());
-        Ok(Established { device_id: peer.device_id.clone(), connection, send, receive })
+        Ok(Established {
+            device_id: peer.device_id.clone(),
+            connection,
+            send,
+            receive,
+            features: hello.features,
+        })
     }
 
     async fn run_session(self: &Arc<Self>, session: Established) {
-        let Established { device_id: id, connection, mut send, mut receive } = session;
-        if !self.register(&id, &connection) {
+        let Established { device_id: id, connection, mut send, mut receive, features } = session;
+        let (outbox, mut outgoing) = queue::unbounded_channel();
+        if !self.register(&id, &connection, outbox) {
             connection.close(CLOSE_NOT_PAIRED, b"");
             return;
         }
         self.emit(NodeEvent::SessionUp {
             device_id: id.clone(),
             address: connection.remote_address().to_string(),
+            features,
         });
+        self.tasks.spawn(self.clone().accept_streams(id.clone(), connection.clone()));
 
         // Messages from newer versions are read and ignored.
         let ended = async {
             while let Ok(message) = wire::receive(&mut receive).await {
                 match message {
-                    Some(Body::Status(status)) => {
-                        let battery_percent = status.battery_percent.map(|p| p.min(100) as u8);
-                        let status = DeviceStatus { battery_percent, charging: status.charging };
+                    Some(Body::Status(mut status)) => {
+                        status.battery_percent = status.battery_percent.map(|p| p.min(100));
+                        status.headphones = clean_text(&status.headphones);
                         self.emit(NodeEvent::Status { device_id: id.clone(), status });
+                    }
+                    Some(Body::App(proto::AppMessage { feature_message: Some(message) })) => {
+                        self.emit(NodeEvent::Message { device_id: id.clone(), message });
+                    }
+                    Some(Body::Stream(proto::StreamControl { kind, stream_action: Some(action) })) => {
+                        if let Some(kind) = StreamKind::from_proto(kind) {
+                            self.emit(NodeEvent::StreamControl { device_id: id.clone(), kind, action });
+                        }
                     }
                     Some(Body::WakeUp(_)) => self.emit(NodeEvent::WakeUp { device_id: id.clone() }),
                     _ => {}
@@ -649,6 +883,11 @@ impl Inner {
         loop {
             tokio::select! {
                 () = &mut ended => break,
+                Some(message) = outgoing.recv() => {
+                    if wire::send(&mut send, message).await.is_err() {
+                        break;
+                    }
+                }
                 Ok(()) = wake_change.changed() => {
                     if self.take_wake_call(&id)
                         && wire::send(&mut send, Body::WakeUp(proto::WakeUp {})).await.is_err()
@@ -657,9 +896,7 @@ impl Inner {
                     }
                 }
                 Ok(()) = status.changed() => {
-                    let DeviceStatus { battery_percent, charging } = *status.borrow_and_update();
-                    let battery_percent = battery_percent.map(Into::into);
-                    let message = Body::Status(proto::DeviceStatus { battery_percent, charging });
+                    let message = Body::Status(status.borrow_and_update().clone());
                     if wire::send(&mut send, message).await.is_err() {
                         break;
                     }
@@ -682,6 +919,34 @@ impl Inner {
         connection.close(CLOSE_PROTOCOL, b"");
         if self.unregister(&id, &connection) {
             self.emit(NodeEvent::SessionDown { device_id: id.clone(), reason });
+        }
+    }
+
+    /// Serves the streams another device opens for files, folders and live media.
+    async fn accept_streams(self: Arc<Self>, id: String, connection: Connection) {
+        while let Ok((send, mut receive)) = connection.accept_bi().await {
+            let (inner, id) = (self.clone(), id.clone());
+            self.tasks.spawn(async move {
+                let header = wire::receive_frame::<proto::StreamHeader>(&mut receive, wire::MAX_LARGE_FRAME);
+                let Ok(header) = header.await else { return };
+                match header.content {
+                    Some(Content::File(offer)) => {
+                        transfer::receive_file(inner, id, offer, send, receive).await;
+                    }
+                    Some(Content::Browse(request)) => {
+                        browse::answer(inner, id, request, send, receive).await;
+                    }
+                    Some(Content::Media(header)) => {
+                        media::receive_media(inner, id, header, send, receive).await;
+                    }
+                    Some(Content::Message(message)) => {
+                        if let Some(message) = message.feature_message {
+                            inner.emit(NodeEvent::Message { device_id: id, message });
+                        }
+                    }
+                    None => {}
+                }
+            });
         }
     }
 
@@ -715,16 +980,17 @@ impl Inner {
     }
 
     /// Makes this the only session of a device. Fails if it was just unpaired.
-    fn register(&self, id: &str, connection: &Connection) -> bool {
+    fn register(&self, id: &str, connection: &Connection, outbox: queue::UnboundedSender<Body>) -> bool {
         let old = {
             let peers = lock(&self.peers);
             if !peers.contains_key(id) {
                 return false;
             }
-            lock(&self.sessions).insert(id.to_owned(), connection.clone())
+            let session = Session { connection: connection.clone(), outbox };
+            lock(&self.sessions).insert(id.to_owned(), session)
         };
         if let Some(old) = old {
-            old.close(CLOSE_REPLACED, b"");
+            old.connection.close(CLOSE_REPLACED, b"");
         }
         self.session_change.send_replace(());
         true
@@ -735,7 +1001,7 @@ impl Inner {
         let current = {
             let mut sessions = lock(&self.sessions);
             let current =
-                sessions.get(id).is_some_and(|c| c.stable_id() == connection.stable_id());
+                sessions.get(id).is_some_and(|s| s.connection.stable_id() == connection.stable_id());
             if current {
                 sessions.remove(id);
             }
@@ -768,8 +1034,8 @@ impl Inner {
     fn forget(&self, id: &str) {
         let removed = lock(&self.peers).remove(id).is_some();
         let session = lock(&self.sessions).remove(id);
-        if let Some(connection) = session {
-            connection.close(CLOSE_NOT_PAIRED, b"");
+        if let Some(session) = session {
+            session.connection.close(CLOSE_NOT_PAIRED, b"");
         }
         self.session_change.send_replace(());
         if removed {
@@ -782,7 +1048,7 @@ impl Inner {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

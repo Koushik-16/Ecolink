@@ -34,6 +34,8 @@ impl Device {
             bind_address: "127.0.0.1".into(),
             discovery: false,
             wake_macs: if kind == DeviceKind::Pc { vec![MAC.to_vec()] } else { vec![] },
+            features: vec!["files".into()],
+            receive_folder: None,
         };
         let node = Node::start(config, identity.to_vec(), peers, Arc::new(Events(Mutex::new(sender))));
         let node = node.unwrap();
@@ -261,12 +263,12 @@ fn battery_status_is_shared() {
             matches!(e, NodeEvent::Status { status, .. } if status == wanted).then_some(())
         });
     };
-    let before = DeviceStatus { battery_percent: Some(42), charging: true };
-    phone.node.set_status(before);
+    let before = DeviceStatus { battery_percent: Some(42), charging: true, ..Default::default() };
+    phone.node.set_status(before.clone());
     phone.node.pair(pc.code()).unwrap();
     wait_for(before);
-    let after = DeviceStatus { battery_percent: Some(41), charging: false };
-    phone.node.set_status(after);
+    let after = DeviceStatus { battery_percent: Some(41), charging: false, ..Default::default() };
+    phone.node.set_status(after.clone());
     wait_for(after);
 }
 

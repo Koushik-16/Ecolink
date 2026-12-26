@@ -37,6 +37,8 @@ message Hello {
   uint32 listen_port = 6;
   // MAC addresses a sleeping PC can be woken through with Wake-on-LAN.
   repeated bytes wake_macs = 7;
+  // What this device can do, for example "files" or "calls". See NodeConfig.
+  repeated string features = 8;
 }
 
 // Sent instead of Hello by a device that has just scanned a QR code.
@@ -72,6 +74,8 @@ message Envelope {
     PairResponse pair_response = 3;
     DeviceStatus status = 4;
     WakeUp wake_up = 5;
+    AppMessage app = 6;
+    StreamControl stream = 7;
   }
 }
 
@@ -83,6 +87,10 @@ message DeviceStatus {
   // Missing when the device has no battery.
   optional uint32 battery_percent = 1;
   bool charging = 2;
+  uint64 storage_free = 3;
+  uint64 storage_total = 4;
+  // Name of the connected Bluetooth headphones, or empty.
+  string headphones = 5;
 }
 
 // Broadcast on UDP port 47801, for networks that block mDNS.
@@ -110,4 +118,266 @@ message StoredPeer {
 
 message StoredPeers {
   repeated StoredPeer peers = 1;
+}
+
+// ---- Features ---------------------------------------------------------------
+// The apps use the messages in this section directly. Fields called `action`,
+// `state` or `kind` are strings, so that new values can be added; receivers
+// ignore values they do not know.
+
+message AppMessage {
+  oneof feature_message {
+    ClipboardItem clipboard = 1;
+    NotificationInfo notification_posted = 2;
+    string notification_removed = 3;  // key
+    NotificationInput notification_input = 4;
+    NowPlayingInfo now_playing = 5;
+    PlayerCommand player_command = 6;
+    CallsInfo calls = 7;
+    CallInput call_input = 8;
+    PhoneBookInfo phone_book = 9;
+    PointerInput pointer_input = 10;
+  }
+}
+
+message ClipboardItem {
+  string text = 1;
+  string html = 2;
+  bytes image_png = 3;
+  // Passwords and similar: do not keep in a history or show in a preview.
+  bool sensitive = 4;
+}
+
+message NotificationInfo {
+  string key = 1;
+  string app_id = 2;
+  string app_name = 3;
+  string title = 4;
+  string text = 5;
+  int64 posted_at_ms = 6;
+  bytes icon_png = 7;
+  repeated NotificationButton buttons = 8;
+  // False for updates and for notifications that existed before connecting.
+  bool alerting = 9;
+}
+
+message NotificationButton {
+  string title = 1;
+  bool accepts_text = 2;
+}
+
+// Sent back to the device that posted the notification.
+message NotificationInput {
+  string key = 1;
+  // Missing: dismiss the notification.
+  optional uint32 button = 2;
+  string text = 3;
+}
+
+message NowPlayingInfo {
+  // Empty when nothing is playing any more.
+  string app_name = 1;
+  string title = 2;
+  string artist = 3;
+  bool playing = 4;
+  int64 position_ms = 5;
+  int64 duration_ms = 6;
+  bytes artwork_jpeg = 7;
+}
+
+message PlayerCommand {
+  string action = 1;  // play, pause, next, previous, seek
+  int64 position_ms = 2;
+}
+
+message CallsInfo {
+  repeated CallInfo calls = 1;
+  bool muted = 2;
+  repeated CallRoute routes = 3;
+  // False without the default dialer role: only answer, reject, hang_up and dial work.
+  bool full_control = 4;
+}
+
+message CallInfo {
+  string id = 1;
+  string number = 2;
+  string name = 3;
+  string state = 4;  // ringing, dialing, active, holding
+  int64 connected_at_ms = 5;
+  bool can_hold = 6;
+  bool can_merge = 7;
+}
+
+message CallRoute {
+  string id = 1;
+  string name = 2;
+  string kind = 3;  // earpiece, speaker, bluetooth, wired, other
+  bool active = 4;
+}
+
+message CallInput {
+  string action = 1;  // answer, reject, hang_up, hold, resume, mute, unmute, tone, merge, swap, route, dial
+  string call_id = 2;
+  string value = 3;  // digit for tone, route id for route, number for dial
+}
+
+message PhoneBookInfo {
+  repeated ContactInfo contacts = 1;
+  repeated RecentCallInfo recent_calls = 2;
+}
+
+message ContactInfo {
+  string name = 1;
+  repeated string numbers = 2;
+}
+
+message RecentCallInfo {
+  string name = 1;
+  string number = 2;
+  int64 at_ms = 3;
+  string kind = 4;  // incoming, outgoing, missed
+  uint32 duration_s = 5;
+}
+
+// Remote control of a mirrored screen. Positions are 0 to 1.
+message PointerInput {
+  string action = 1;  // tap, swipe, long_press, text, back, home, recents, scroll
+  float x = 2;
+  float y = 3;
+  float to_x = 4;
+  float to_y = 5;
+  uint32 duration_ms = 6;
+  string text = 7;
+}
+
+// ---- Live audio and video ------------------------------------------------------
+
+enum StreamKind {
+  STREAM_KIND_UNSPECIFIED = 0;
+  STREAM_KIND_SCREEN = 1;
+  STREAM_KIND_CAMERA = 2;
+  STREAM_KIND_SYSTEM_AUDIO = 3;
+  STREAM_KIND_MICROPHONE = 4;
+}
+
+message StreamControl {
+  StreamKind kind = 1;
+  oneof stream_action {
+    StreamOptions request = 2;   // please start sending this stream
+    string stop = 3;             // reason, may be empty; from either side
+    bool key_frame = 4;          // the decoder needs a new key frame
+    CameraOptions camera = 5;    // change the running camera stream
+  }
+}
+
+message StreamOptions {
+  // MIME types the receiver can decode, best first: video/hevc, video/avc, audio/opus, audio/raw
+  repeated string codecs = 1;
+  uint32 max_size = 2;  // longest side in pixels
+  uint32 max_fps = 3;
+  uint32 bitrate_kbps = 4;  // 0: the sender decides
+  CameraOptions camera = 5;
+}
+
+message CameraOptions {
+  bool front = 1;
+  float zoom = 2;  // 0 or 1: no zoom
+  bool torch = 3;
+}
+
+message StreamInfo {
+  string codec = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  uint32 sample_rate = 4;
+  uint32 channels = 5;
+  // Degrees clockwise the receiver must turn the picture: 0, 90, 180 or 270.
+  uint32 rotation = 6;
+}
+
+// ---- Separate streams ----------------------------------------------------------
+// Everything large has its own QUIC stream, so features never block each other.
+
+// First frame of every stream except the control stream.
+message StreamHeader {
+  oneof content {
+    FileOffer file = 1;
+    BrowseRequest browse = 2;
+    MediaHeader media = 3;
+    AppMessage message = 4;  // too large for the control stream
+  }
+}
+
+// The receiver answers with FileAnswer. The sender then writes the file from
+// `offset` on, followed by the 32-byte BLAKE3 hash of the whole file, and the
+// receiver confirms with FileResult.
+message FileOffer {
+  string transfer_id = 1;
+  string path = 2;  // file name, or a relative path with / inside a sent folder
+  uint64 size = 3;
+  int64 modified_ms = 4;
+}
+
+message FileAnswer {
+  bool accepted = 1;
+  uint64 offset = 2;
+  // Why the file was not accepted; "cancelled" if the user stopped it earlier.
+  string error = 3;
+}
+
+message FileResult {
+  bool saved = 1;
+  string error = 2;
+}
+
+message BrowseRequest {
+  oneof request {
+    ListFolder list = 1;
+    ThumbnailRequest thumbnail = 2;
+    string fetch = 3;   // entry id; the file arrives as a normal transfer
+    string delete = 4;  // entry id
+  }
+}
+
+message ListFolder {
+  string folder = 1;  // empty for the top level
+  uint32 offset = 2;
+  uint32 limit = 3;
+}
+
+message ThumbnailRequest {
+  string id = 1;
+  uint32 size = 2;
+}
+
+message BrowseResponse {
+  oneof response {
+    FolderPage page = 1;
+    bytes data = 2;
+    string error = 3;  // not_found, not_allowed, unsupported or a description
+    bool done = 4;
+  }
+}
+
+message FolderPage {
+  repeated FileEntry entries = 1;
+  bool has_more = 2;
+}
+
+message FileEntry {
+  string id = 1;
+  string name = 2;
+  bool is_folder = 3;
+  uint64 size = 4;
+  int64 modified_ms = 5;
+  string mime_type = 6;
+}
+
+// Frames follow: length (4 bytes), flags (1 byte, bit 0 = key frame), time in
+// microseconds (8 bytes), data; the length counts everything after itself. The
+// receiver sends one byte back per frame, which shows the sender how far behind
+// the receiver is.
+message MediaHeader {
+  StreamKind kind = 1;
+  StreamInfo info = 2;
 }
