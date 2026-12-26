@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.annotation.StringRes
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -48,6 +49,7 @@ import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkState
 import com.example.ecolink.link.LinkStatus
 import com.example.ecolink.link.LinkedDevice
+import com.example.ecolink.link.WakeProgress
 import com.example.ecolink.ui.icon
 import com.example.ecolink.ui.theme.EcolinkTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -56,16 +58,39 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
+/** A short message about one device. */
+data class DeviceMessage(@param:StringRes val text: Int, val deviceName: String)
+
 @HiltViewModel
 class DevicesViewModel @Inject constructor(private val link: LinkManager) : ViewModel() {
     val state = link.state
 
     // Kept until the list is visible again after pairing.
-    private val newNames = Channel<String>(Channel.CONFLATED)
-    val pairedNames = newNames.receiveAsFlow()
+    private val newMessages = Channel<DeviceMessage>(Channel.CONFLATED)
+    val messages = newMessages.receiveAsFlow()
 
     init {
-        viewModelScope.launch { link.paired.collect { newNames.send(it.name) } }
+        viewModelScope.launch {
+            link.paired.collect { newMessages.send(DeviceMessage(R.string.devices_paired, it.name)) }
+        }
+    }
+
+    fun wake(peer: PeerRecord) {
+        viewModelScope.launch {
+            val text = try {
+                val progress = link.wake(peer.deviceId)
+                when {
+                    progress == WakeProgress.Connected -> R.string.devices_wake_connected
+                    // A PC is woken over the network, so Bluetooth does not matter.
+                    peer.kind == DeviceKind.PC -> R.string.devices_wake_calling_pc
+                    progress == WakeProgress.Calling -> R.string.devices_wake_calling
+                    else -> R.string.devices_wake_bluetooth
+                }
+            } catch (_: CoreException) {
+                return@launch // Unpaired or stopped at this moment; the list shows it.
+            }
+            newMessages.send(DeviceMessage(text, peer.name))
+        }
     }
 
     fun unpair(deviceId: String) {
@@ -89,11 +114,11 @@ fun DevicesScreen(
     val messages = remember { SnackbarHostState() }
     val resources = LocalResources.current
     LaunchedEffect(model) {
-        model.pairedNames.collect {
-            messages.showSnackbar(resources.getString(R.string.devices_paired, it))
+        model.messages.collect {
+            messages.showSnackbar(resources.getString(it.text, it.deviceName))
         }
     }
-    DevicesContent(state, messages, onScan, onShowCode, model::unpair)
+    DevicesContent(state, messages, onScan, onShowCode, model::wake, model::unpair)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,6 +128,7 @@ private fun DevicesContent(
     messages: SnackbarHostState,
     onScan: () -> Unit,
     onShowCode: () -> Unit,
+    onWake: (PeerRecord) -> Unit,
     onUnpair: (String) -> Unit,
 ) {
     var unpairing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -127,7 +153,11 @@ private fun DevicesContent(
                 item { EmptyHint() }
             }
             items(state.devices, key = { it.peer.deviceId }) { device ->
-                DeviceCard(device, onUnpair = { unpairing = device.peer.deviceId })
+                DeviceCard(
+                    device,
+                    onWake = { onWake(device.peer) },
+                    onUnpair = { unpairing = device.peer.deviceId },
+                )
             }
         }
     }
@@ -171,10 +201,10 @@ private fun PairButtons(onScan: () -> Unit, onShowCode: () -> Unit) {
 }
 
 @Composable
-private fun DeviceCard(device: LinkedDevice, onUnpair: () -> Unit) {
+private fun DeviceCard(device: LinkedDevice, onWake: () -> Unit, onUnpair: () -> Unit) {
     Card {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -201,7 +231,13 @@ private fun DeviceCard(device: LinkedDevice, onUnpair: () -> Unit) {
                     Text(stringResource(text, battery), style = MaterialTheme.typography.bodyMedium)
                 }
             }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
             TextButton(onClick = onUnpair) { Text(stringResource(R.string.devices_unpair)) }
+            TextButton(onClick = onWake) { Text(stringResource(R.string.devices_wake)) }
         }
     }
 }
@@ -223,7 +259,7 @@ private fun UnpairDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> U
 @Composable
 private fun DevicesPreview() {
     fun peer(id: String, name: String, kind: DeviceKind) =
-        PeerRecord(id, name, kind, "", ByteArray(32), ByteArray(32), emptyList(), 0)
+        PeerRecord(id, name, kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList())
     EcolinkTheme {
         DevicesContent(
             state = LinkState(
@@ -236,6 +272,7 @@ private fun DevicesPreview() {
             messages = remember { SnackbarHostState() },
             onScan = {},
             onShowCode = {},
+            onWake = {},
             onUnpair = {},
         )
     }

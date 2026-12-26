@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use ecolink_core::*;
 
+const MAC: [u8; 6] = [2, 0, 0, 0, 0, 9];
+
 struct Events(Mutex<mpsc::Sender<NodeEvent>>);
 
 impl NodeListener for Events {
@@ -31,6 +33,7 @@ impl Device {
             listen_port: port,
             bind_address: "127.0.0.1".into(),
             discovery: false,
+            wake_macs: if kind == DeviceKind::Pc { vec![MAC.to_vec()] } else { vec![] },
         };
         let node = Node::start(config, identity.to_vec(), peers, Arc::new(Events(Mutex::new(sender))));
         let node = node.unwrap();
@@ -206,6 +209,47 @@ fn equal_devices_reconnect_whichever_side_scanned() {
     let a = Device::start("A", DeviceKind::Phone, &a_keys, port_of(&a_record), vec![b_record]);
     assert_eq!(a.wait_up(), b.node.device_id());
     assert_eq!(b.wait_up(), a.node.device_id());
+}
+
+#[test]
+fn wake_up_calls_reach_connected_and_returning_devices() {
+    let (pc_keys, phone_keys) = (generate_identity(), generate_identity());
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, 0, vec![]);
+    let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, vec![]);
+    let wait_call = |device: &Device| {
+        device.wait("WakeUp", |e| match e {
+            NodeEvent::WakeUp { device_id } => Some(device_id),
+            _ => None,
+        })
+    };
+    let pc_record = phone.node.pair(pc.code()).unwrap();
+    assert_eq!(pc_record.wake_macs, [MAC.to_vec()]);
+    let phone_record = pc.wait_paired();
+    assert!(phone_record.wake_macs.is_empty());
+    pc.wait_up();
+    phone.wait_up();
+
+    // Both directions while connected.
+    assert!(pc.node.wake(phone.node.device_id()).unwrap().connected);
+    assert_eq!(wait_call(&phone), pc.node.device_id());
+    assert!(phone.node.wake(pc.node.device_id()).unwrap().connected);
+    assert_eq!(wait_call(&pc), phone.node.device_id());
+
+    // The phone's app is gone. The PC calls it over Bluetooth, which only this
+    // phone understands, and the call arrives once the phone is back.
+    phone.node.stop();
+    pc.wait("SessionDown", |e| matches!(e, NodeEvent::SessionDown { .. }).then_some(()));
+    let call = pc.node.wake(phone.node.device_id()).unwrap();
+    assert!(!call.connected);
+    let known = vec![pc_record.clone()];
+    let caller = check_wake_call(phone_keys.clone(), known.clone(), call.advertisement.clone());
+    assert_eq!(caller, Ok(Some(pc.node.device_id())));
+    let stranger = check_wake_call(generate_identity(), known.clone(), call.advertisement);
+    assert_eq!(stranger, Ok(None));
+    let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, known);
+    assert_eq!(wait_call(&phone), pc.node.device_id());
+
+    assert_eq!(pc.node.wake("unknown".into()), Err(CoreError::NotPaired));
 }
 
 #[test]

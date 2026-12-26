@@ -13,6 +13,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 
 use crate::identity::{Identity, verify};
+use crate::net;
 use crate::node::Inner;
 use crate::proto::{Beacon, SignedBeacon};
 
@@ -80,27 +81,14 @@ fn decode_beacon(datagram: &[u8], key_of: impl Fn(&str) -> Option<[u8; 32]>) -> 
         .then_some((beacon.device_id, port))
 }
 
-/// A datagram to 255.255.255.255 leaves through one adapter only, so address each network.
-fn broadcast_targets() -> Vec<SocketAddr> {
-    if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|interface| match interface.addr {
-            if_addrs::IfAddr::V4(v4) if !v4.ip.is_loopback() => v4.broadcast,
-            _ => None,
-        })
-        .map(|ip| SocketAddr::from((ip, BEACON_PORT)))
-        .collect()
-}
-
 async fn send_beacons(inner: Arc<Inner>, socket: Arc<UdpSocket>) {
     let datagram = encode_beacon(&inner.identity, &inner.id, inner.port);
     let mut timer = tokio::time::interval(BEACON_INTERVAL);
     loop {
         timer.tick().await;
-        for target in broadcast_targets() {
+        for target in net::broadcast_addresses() {
             // An adapter may be down; the next round tries again.
-            let _ = socket.send_to(&datagram, target).await;
+            let _ = socket.send_to(&datagram, (target, BEACON_PORT)).await;
         }
     }
 }

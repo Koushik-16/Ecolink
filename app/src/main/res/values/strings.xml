@@ -11,12 +11,19 @@
     </plurals>
     <string name="link_stop">Stop</string>
 
+    <string name="wake_channel">Wake-up calls</string>
+    <string name="wake_title">Wake-up call</string>
+    <string name="wake_text">%s is calling this device</string>
+    <string name="wake_stop">Stop</string>
+
     <string name="setup_title">Set up EcoLink</string>
     <string name="setup_intro">EcoLink connects this device directly to your PC, phone and tablet. There is no account, and your data never goes through a server.</string>
     <string name="setup_network_title">Local network</string>
     <string name="setup_network_text">Needed to find and reach your other devices.</string>
     <string name="setup_notifications_title">Notifications</string>
-    <string name="setup_notifications_text">Shows when your devices are connected. Optional.</string>
+    <string name="setup_notifications_text">Shows when your devices are connected, and rings when another device calls this one. Optional.</string>
+    <string name="setup_bluetooth_title">Wake-up calls</string>
+    <string name="setup_bluetooth_text">Uses Bluetooth, so nearby devices can wake this one when it is asleep. Optional.</string>
     <string name="setup_battery_title">Run in the background</string>
     <string name="setup_battery_text">In the list that opens, choose EcoLink and turn off battery optimisation, so connections survive when the screen is off. Optional.</string>
     <string name="setup_allow">Allow</string>
@@ -34,6 +41,11 @@
     <string name="devices_charging">Battery %d%%, charging</string>
     <string name="devices_offline">Not connected</string>
     <string name="devices_failed">EcoLink could not open the network. Close the app and open it again.</string>
+    <string name="devices_wake">Wake</string>
+    <string name="devices_wake_connected">%s is ringing</string>
+    <string name="devices_wake_calling">Calling %s. A sleeping device can take a minute to answer.</string>
+    <string name="devices_wake_calling_pc">Calling %s. Not every PC can be woken over the network.</string>
+    <string name="devices_wake_bluetooth">Turn on Bluetooth and allow wake-up calls in the app settings to wake %s.</string>
     <string name="devices_unpair">Unpair</string>
     <string name="devices_unpair_title">Unpair %s?</string>
     <string name="devices_unpair_text">The two devices stop trusting each other. To connect them again, scan a new QR code.</string>

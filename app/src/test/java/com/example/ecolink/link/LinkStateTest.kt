@@ -13,7 +13,7 @@ import org.junit.Test
 
 class LinkStateTest {
     private val desk = PeerRecord(
-        "id-desk", "Desk", DeviceKind.PC, "", ByteArray(32), ByteArray(32), emptyList(), 0,
+        "id-desk", "Desk", DeviceKind.PC, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(),
     )
     private val paired = LinkState(LinkStatus.Running).after(NodeEvent.Paired(desk))
     private val connected = paired.after(NodeEvent.SessionUp("id-desk", "192.168.1.5:47800"))

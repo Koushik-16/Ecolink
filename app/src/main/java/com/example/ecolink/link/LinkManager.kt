@@ -1,5 +1,6 @@
 package com.example.ecolink.link
 
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -25,11 +26,14 @@ import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.core.NodeListener
 import com.example.ecolink.core.PairingCode
 import com.example.ecolink.core.PeerRecord
+import com.example.ecolink.wake.WakeAlert
+import com.example.ecolink.wake.WakeRadio
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -47,11 +51,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** How a wake-up call is on its way. */
+enum class WakeProgress { Connected, Calling, BluetoothUnavailable }
+
 /** Owns the running core node. [LinkService] keeps it alive in the background. */
 @Singleton
 class LinkManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val store: DeviceStore,
+    private val radio: WakeRadio,
+    private val alert: WakeAlert,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycle = Mutex()
@@ -82,6 +91,16 @@ class LinkManager @Inject constructor(
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = retryNow()
         private fun retryNow() {
             node?.networkChanged()
+        }
+    }
+
+    private var calling: Job? = null
+
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Android forgets scans when Bluetooth is turned off.
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (state == BluetoothAdapter.STATE_ON) listenForCalls()
         }
     }
 
@@ -128,6 +147,7 @@ class LinkManager @Inject constructor(
                 node = null
                 connectivity.unregisterNetworkCallback(networkCallback)
                 context.unregisterReceiver(batteryReceiver)
+                context.unregisterReceiver(bluetoothReceiver)
                 // Not closed: another thread may still hold it, and calls on a
                 // stopped node are harmless. The garbage collector frees it.
                 stopping.stop()
@@ -149,6 +169,34 @@ class LinkManager @Inject constructor(
 
     suspend fun unpair(deviceId: String) = withNode { it.unpair(deviceId) }
 
+    /** Makes another device ring, waking it up if necessary. */
+    suspend fun wake(deviceId: String): WakeProgress {
+        val call = withNode { it.wake(deviceId) }
+        calling?.cancel()
+        calling = scope.launch {
+            val sending = launch { radio.call(call.advertisement) }
+            if (!call.connected) {
+                // Once connected, the core delivers the call itself.
+                val arrived = launch {
+                    state.first { s -> s.devices.any { it.peer.deviceId == deviceId && it.isConnected } }
+                    sending.cancel()
+                }
+                sending.join()
+                arrived.cancel()
+            }
+        }
+        return when {
+            call.connected -> WakeProgress.Connected
+            radio.canCall -> WakeProgress.Calling
+            else -> WakeProgress.BluetoothUnavailable
+        }
+    }
+
+    /** Call after the Bluetooth permission was granted. */
+    fun listenForCalls() {
+        scope.launch { if (store.hasPeers) radio.listen() else radio.stopListening() }
+    }
+
     private fun startNode() {
         val saved = store.load()
         val config = NodeConfig(
@@ -156,6 +204,7 @@ class LinkManager @Inject constructor(
             listenPort = PORT,
             bindAddress = "0.0.0.0",
             discovery = true,
+            wakeMacs = emptyList(),
         )
         // Set before starting, because the first events can arrive immediately.
         _state.value = LinkState(LinkStatus.Running, saved.peers.map { LinkedDevice(it) })
@@ -175,6 +224,12 @@ class LinkManager @Inject constructor(
         context.registerReceiver(
             batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED,
         )
+        context.registerReceiver(
+            bluetoothReceiver,
+            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
+        listenForCalls()
     }
 
     private fun handle(event: NodeEvent) {
@@ -187,10 +242,15 @@ class LinkManager @Inject constructor(
             } catch (e: Exception) {
                 Log.e(TAG, "The device list could not be saved", e)
             }
+            if (after.isEmpty() != before.isEmpty()) listenForCalls()
         }
         when (event) {
             is NodeEvent.Paired -> _paired.tryEmit(event.peer)
             is NodeEvent.CodeClosed -> _codeClosed.tryEmit(Unit)
+            is NodeEvent.WakeUp -> {
+                val caller = after.find { it.deviceId == event.deviceId }
+                if (caller != null) alert.ring(caller.deviceId, caller.name, overBluetooth = false)
+            }
             else -> Unit
         }
     }

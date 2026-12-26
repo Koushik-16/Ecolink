@@ -15,6 +15,7 @@ const USAGE: &str = "EcoLink test peer
   ecolink-peer pair          show a QR code, pair one device and stay connected
   ecolink-peer run           stay connected to paired devices
   ecolink-peer join <code>   pair using the code text of another device
+  ecolink-peer wake <id>     call a paired device so that it rings (no Bluetooth)
   ecolink-peer list          show paired devices
   ecolink-peer unpair <id>   forget a device (start of its id is enough)
 
@@ -121,6 +122,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(())
         }),
         ["run"] => run(&store, options, peers, |_| Ok(())),
+        ["wake", id] if !id.is_empty() => {
+            let target = peers.iter().find(|p| p.device_id.starts_with(id));
+            let target = target.ok_or("no paired device has this id")?.device_id.clone();
+            run(&store, options, peers, |node| {
+                node.wake(target)?;
+                Ok(())
+            })
+        }
         ["join", code] => run(&store, options, peers, |node| {
             node.pair(code.to_owned())?;
             Ok(())
@@ -149,6 +158,7 @@ fn run(
         listen_port: 47800,
         bind_address: "0.0.0.0".into(),
         discovery: true,
+        wake_macs: vec![],
     };
     let node = Node::start(config, store.identity()?, peers.clone(), Arc::new(Events(Mutex::new(sender))))?;
     node.set_status(DeviceStatus { battery_percent: options.battery, charging: false });
@@ -172,6 +182,7 @@ fn run(
             NodeEvent::CodeClosed => println!("Too many wrong attempts. Run `pair` again for a new code."),
             NodeEvent::SessionUp { device_id, address } => println!("Connected {} at {address}", name(&device_id)),
             NodeEvent::SessionDown { device_id, reason } => println!("Offline   {} ({reason:?})", name(&device_id)),
+            NodeEvent::WakeUp { device_id } => println!("WAKE-UP CALL from {}", name(&device_id)),
             NodeEvent::Status { device_id, status } => {
                 let battery = status.battery_percent.map_or("no battery".into(), |p| format!("battery {p}%"));
                 let charging = if status.charging { ", charging" } else { "" };

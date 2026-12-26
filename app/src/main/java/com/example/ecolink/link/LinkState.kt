@@ -40,7 +40,7 @@ data class LinkState(
             // A late measurement must not bring a closed connection back.
             if (it.isConnected) it.copy(latencyMs = event.rttMs.toInt()) else it
         }
-        is NodeEvent.CodeClosed -> this
+        is NodeEvent.CodeClosed, is NodeEvent.WakeUp -> this
     }
 
     private fun withPeer(peer: PeerRecord): LinkState =

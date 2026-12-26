@@ -11,6 +11,7 @@ mod pairing;
 #[cfg(feature = "store")]
 mod store;
 mod tls;
+mod wake;
 mod wire;
 
 mod proto {
@@ -24,5 +25,6 @@ pub use node::{DisconnectReason, Node, NodeConfig, NodeEvent, NodeListener};
 pub use pairing::{OfferPreview, PairingCode, inspect_code};
 #[cfg(feature = "store")]
 pub use store::{LogEntry, Store};
+pub use wake::{WakeCall, check_wake_call};
 
 uniffi::setup_scaffolding!();

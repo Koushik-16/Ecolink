@@ -28,4 +28,6 @@ pub enum CoreError {
     Network { reason: String },
     #[error("EcoLink is stopped")]
     Stopped,
+    #[error("this device is not paired")]
+    NotPaired,
 }

@@ -10,6 +10,7 @@ const IDENTITY_LEN: usize = 64;
 /// exchanged at pairing time for per-file encryption.
 pub(crate) struct Identity {
     sign_seed: Zeroizing<[u8; 32]>,
+    kx_secret: Zeroizing<[u8; 32]>,
     pub sign_public: [u8; 32],
     pub kx_public: [u8; 32],
 }
@@ -27,6 +28,7 @@ impl Identity {
             sign_public: SigningKey::from_bytes(&sign_seed).verifying_key().to_bytes(),
             kx_public: PublicKey::from(&StaticSecret::from(*kx_secret)).to_bytes(),
             sign_seed,
+            kx_secret,
         })
     }
 
@@ -40,6 +42,13 @@ impl Identity {
         der.extend_from_slice(&PREFIX);
         der.extend_from_slice(self.sign_seed.as_ref());
         der
+    }
+
+    /// The secret shared with the owner of `kx_public`. Derive keys from it.
+    pub fn agree(&self, kx_public: [u8; 32]) -> Option<Zeroizing<[u8; 32]>> {
+        let shared = StaticSecret::from(*self.kx_secret).diffie_hellman(&PublicKey::from(kx_public));
+        // False for crafted public keys that would make the secret predictable.
+        shared.was_contributory().then(|| Zeroizing::new(shared.to_bytes()))
     }
 
     pub fn sign(&self, message: &[u8]) -> Vec<u8> {

@@ -22,6 +22,19 @@ pub(crate) fn local_addresses() -> Vec<Ipv4Addr> {
     found
 }
 
+/// Broadcast addresses of all local networks. A datagram to 255.255.255.255
+/// leaves through one adapter only, so each network is addressed by itself.
+pub(crate) fn broadcast_addresses() -> Vec<Ipv4Addr> {
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|interface| match interface.addr {
+            if_addrs::IfAddr::V4(v4) if !v4.ip.is_loopback() => v4.broadcast,
+            _ => None,
+        })
+        .collect()
+}
+
 /// Connecting a UDP socket sends nothing; it only makes the system pick the
 /// address it would use.
 fn default_route_address() -> Option<Ipv4Addr> {

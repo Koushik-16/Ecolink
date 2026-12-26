@@ -35,6 +35,8 @@ message Hello {
   string app_version = 5;
   // UDP port this device accepts connections on.
   uint32 listen_port = 6;
+  // MAC addresses a sleeping PC can be woken through with Wake-on-LAN.
+  repeated bytes wake_macs = 7;
 }
 
 // Sent instead of Hello by a device that has just scanned a QR code.
@@ -69,8 +71,12 @@ message Envelope {
     PairRequest pair_request = 2;
     PairResponse pair_response = 3;
     DeviceStatus status = 4;
+    WakeUp wake_up = 5;
   }
 }
+
+// The user calls the receiving device from another one: it should ring.
+message WakeUp {}
 
 // Sent when a session starts and whenever something changes.
 message DeviceStatus {
@@ -99,6 +105,7 @@ message StoredPeer {
   bytes kx_public_key = 5;
   repeated string endpoints = 6;
   int64 paired_at_ms = 7;
+  repeated bytes wake_macs = 8;
 }
 
 message StoredPeers {

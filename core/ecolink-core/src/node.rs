@@ -16,7 +16,7 @@ use crate::model::clean_text;
 use crate::pairing::{ActiveOffer, OfferCheck, ProofBinding, ScannedOffer, make_proof};
 use crate::proto::{self, envelope::Body, pair_response};
 use crate::{
-    CoreError, DeviceInfo, DeviceKind, DeviceStatus, PairingCode, PeerRecord, discovery, net, tls, wire,
+    CoreError, DeviceInfo, DeviceKind, DeviceStatus, PairingCode, PeerRecord, WakeCall, discovery, net, tls, wake, wire,
 };
 
 const PROTOCOL_VERSION: u32 = 1;
@@ -30,6 +30,8 @@ const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
 /// Connections that have not yet proved they belong to a paired device.
 const MAX_GREETINGS: usize = 16;
 const MAX_ENDPOINTS: usize = 4;
+/// A woken device needs some time to connect; later calls would only surprise.
+const WAKE_CALL_LIFETIME: Duration = Duration::from_secs(90);
 
 /// QUIC application close codes. Part of the protocol: never renumber.
 const CLOSE_SHUTDOWN: VarInt = VarInt::from_u32(0);
@@ -46,6 +48,8 @@ pub struct NodeConfig {
     pub bind_address: String,
     /// Announce this device and look for paired ones with mDNS and UDP broadcasts.
     pub discovery: bool,
+    /// MAC addresses for Wake-on-LAN. Only a PC has a use for this.
+    pub wake_macs: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -70,6 +74,8 @@ pub enum NodeEvent {
     SessionDown { device_id: String, reason: DisconnectReason },
     Latency { device_id: String, rtt_ms: u32 },
     Status { device_id: String, status: DeviceStatus },
+    /// The user calls this device from another one: ring.
+    WakeUp { device_id: String },
 }
 
 /// Receives events on a background thread. Must return quickly and must not
@@ -127,6 +133,7 @@ impl Node {
             port: endpoint.local_addr().map_err(network_error)?.port(),
             identity,
             device: config.device,
+            wake_macs: wake::clean_macs(&config.wake_macs),
             bind_address,
             endpoint: Mutex::new(Some(endpoint)),
             listener,
@@ -138,6 +145,8 @@ impl Node {
             session_change: watch::Sender::new(()),
             network_change: watch::Sender::new(()),
             status: watch::Sender::default(),
+            wake_calls: Mutex::default(),
+            wake_change: watch::Sender::new(()),
         });
         runtime.spawn(inner.clone().accept_loop());
         let ids: Vec<String> = lock(&inner.peers).keys().cloned().collect();
@@ -209,6 +218,28 @@ impl Node {
         result.recv().unwrap_or(Err(CoreError::Stopped))
     }
 
+    /// Calls a paired device so that it rings, even if it is asleep. The caller
+    /// must also advertise the returned Bluetooth data. A device that connects
+    /// within 90 seconds still gets the call.
+    pub fn wake(&self, device_id: String) -> Result<WakeCall, CoreError> {
+        let inner = &self.inner;
+        let peer = lock(&inner.peers).get(&device_id).cloned().ok_or(CoreError::NotPaired)?;
+        let advertisement =
+            wake::advertisement(&inner.identity, &peer).ok_or(CoreError::InvalidPeers)?;
+        let connected = lock(&inner.sessions).contains_key(&device_id);
+        lock(&inner.wake_calls).insert(device_id.clone(), Instant::now());
+        inner.wake_change.send_replace(());
+        if !connected && !peer.wake_macs.is_empty() {
+            let runtime = lock(&self.runtime);
+            runtime.as_ref().ok_or(CoreError::Stopped)?.spawn(wake::wake_on_lan(peer.wake_macs));
+        }
+        // It may just have become reachable.
+        if let Some(link) = lock(&inner.links).get(&device_id) {
+            link.found.notify_one();
+        }
+        Ok(WakeCall { connected, advertisement })
+    }
+
     /// Forgets a device here and, if it is connected, on the other side.
     pub fn unpair(&self, device_id: String) {
         self.inner.forget(&device_id);
@@ -249,6 +280,7 @@ pub(crate) struct Inner {
     pub(crate) id: String,
     pub(crate) identity: Identity,
     device: DeviceInfo,
+    wake_macs: Vec<Vec<u8>>,
     bind_address: Ipv4Addr,
     pub(crate) port: u16,
     /// Taken when the node stops.
@@ -263,6 +295,9 @@ pub(crate) struct Inner {
     session_change: watch::Sender<()>,
     network_change: watch::Sender<()>,
     status: watch::Sender<DeviceStatus>,
+    /// Wake-up calls that have not been delivered yet.
+    wake_calls: Mutex<HashMap<String, Instant>>,
+    wake_change: watch::Sender<()>,
 }
 
 /// The task that keeps one device connected.
@@ -299,6 +334,7 @@ impl Inner {
             model: clean_text(&self.device.model),
             app_version: clean_text(&self.device.app_version),
             listen_port: self.port.into(),
+            wake_macs: self.wake_macs.clone(),
         }
     }
 
@@ -593,10 +629,14 @@ impl Inner {
         // Messages from newer versions are read and ignored.
         let ended = async {
             while let Ok(message) = wire::receive(&mut receive).await {
-                if let Some(Body::Status(status)) = message {
-                    let battery_percent = status.battery_percent.map(|p| p.min(100) as u8);
-                    let status = DeviceStatus { battery_percent, charging: status.charging };
-                    self.emit(NodeEvent::Status { device_id: id.clone(), status });
+                match message {
+                    Some(Body::Status(status)) => {
+                        let battery_percent = status.battery_percent.map(|p| p.min(100) as u8);
+                        let status = DeviceStatus { battery_percent, charging: status.charging };
+                        self.emit(NodeEvent::Status { device_id: id.clone(), status });
+                    }
+                    Some(Body::WakeUp(_)) => self.emit(NodeEvent::WakeUp { device_id: id.clone() }),
+                    _ => {}
                 }
             }
         };
@@ -604,9 +644,18 @@ impl Inner {
         let mut latency = tokio::time::interval(LATENCY_INTERVAL);
         let mut status = self.status.subscribe();
         status.mark_changed();
+        let mut wake_change = self.wake_change.subscribe();
+        wake_change.mark_changed();
         loop {
             tokio::select! {
                 () = &mut ended => break,
+                Ok(()) = wake_change.changed() => {
+                    if self.take_wake_call(&id)
+                        && wire::send(&mut send, Body::WakeUp(proto::WakeUp {})).await.is_err()
+                    {
+                        break;
+                    }
+                }
                 Ok(()) = status.changed() => {
                     let DeviceStatus { battery_percent, charging } = *status.borrow_and_update();
                     let battery_percent = battery_percent.map(Into::into);
@@ -637,6 +686,11 @@ impl Inner {
     }
 
     // ---- Registry ----------------------------------------------------------
+
+    fn take_wake_call(&self, id: &str) -> bool {
+        let called = lock(&self.wake_calls).remove(id);
+        called.is_some_and(|at| at.elapsed() < WAKE_CALL_LIFETIME)
+    }
 
     pub(crate) fn key_of(&self, id: &str) -> Option<[u8; 32]> {
         lock(&self.peers).get(id)?.sign_key().ok()
@@ -764,6 +818,7 @@ fn new_peer(key: [u8; 32], hello: &proto::Hello, kx_public_key: Vec<u8>, address
         kx_public_key,
         endpoints: Vec::new(),
         paired_at_ms: now.as_millis().try_into().unwrap_or(0),
+        wake_macs: Vec::new(),
     };
     describe(&mut peer, hello, address);
     peer
@@ -773,6 +828,7 @@ fn describe(peer: &mut PeerRecord, hello: &proto::Hello, address: IpAddr) {
     peer.name = clean_text(&hello.device_name);
     peer.kind = DeviceKind::from_proto(hello.kind);
     peer.model = clean_text(&hello.model);
+    peer.wake_macs = wake::clean_macs(&hello.wake_macs);
     if let Some(port) = u16::try_from(hello.listen_port).ok().filter(|p| *p != 0) {
         add_endpoint(peer, SocketAddr::new(address, port));
     }

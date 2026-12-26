@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.ecolink.R
+import com.example.ecolink.wake.WakeRadio
 
 /** Before Android 17 every app with internet access may use the local network. */
 fun Context.canUseLocalNetwork(): Boolean =
@@ -49,23 +50,28 @@ fun Context.isGranted(permission: String): Boolean =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
 /**
- * Returns a function that asks for [permission]. When Android no longer shows its
+ * Returns a function that asks for [permissions], which Android shows as one question. When Android no longer shows its
  * dialog because the user refused before, the app's settings page opens instead.
  */
 @Composable
-fun rememberPermissionRequest(permission: String, onResult: (Boolean) -> Unit): () -> Unit {
+fun rememberPermissionRequest(
+    vararg permissions: String,
+    onResult: (Boolean) -> Unit,
+): () -> Unit {
     val activity = LocalActivity.current
+    fun canExplain() =
+        permissions.any { activity?.shouldShowRequestPermissionRationale(it) == true }
     var couldExplain by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val canExplain = activity?.shouldShowRequestPermissionRationale(permission) == true
-        if (!granted && !couldExplain && !canExplain) activity?.openAppSettings()
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = permissions.all { results[it] == true }
+        if (!granted && !couldExplain && !canExplain()) activity?.openAppSettings()
         onResult(granted)
     }
     return {
-        couldExplain = activity?.shouldShowRequestPermissionRationale(permission) == true
-        launcher.launch(permission)
+        couldExplain = canExplain()
+        launcher.launch(arrayOf(*permissions))
     }
 }
 
@@ -86,11 +92,13 @@ fun SetupScreen(onDone: () -> Unit) {
     var notifications by remember {
         mutableStateOf(activity.isGranted(Manifest.permission.POST_NOTIFICATIONS))
     }
+    var bluetooth by remember { mutableStateOf(WakeRadio.PERMISSIONS.all(activity::isGranted)) }
     var battery by remember { mutableStateOf(ignoresBattery()) }
     // The user can also change these in the system settings and come back.
     LifecycleResumeEffect(Unit) {
         network = activity.canUseLocalNetwork()
         notifications = activity.isGranted(Manifest.permission.POST_NOTIFICATIONS)
+        bluetooth = WakeRadio.PERMISSIONS.all(activity::isGranted)
         battery = ignoresBattery()
         onPauseOrDispose {}
     }
@@ -98,6 +106,8 @@ fun SetupScreen(onDone: () -> Unit) {
         rememberPermissionRequest(Manifest.permission.ACCESS_LOCAL_NETWORK) { network = it }
     val askNotifications =
         rememberPermissionRequest(Manifest.permission.POST_NOTIFICATIONS) { notifications = it }
+    val askBluetooth =
+        rememberPermissionRequest(*WakeRadio.PERMISSIONS.toTypedArray()) { bluetooth = it }
 
     Scaffold { insets ->
         Column(
@@ -123,6 +133,13 @@ fun SetupScreen(onDone: () -> Unit) {
                 button = stringResource(R.string.setup_allow),
                 done = notifications,
                 onClick = askNotifications,
+            )
+            Step(
+                title = stringResource(R.string.setup_bluetooth_title),
+                text = stringResource(R.string.setup_bluetooth_text),
+                button = stringResource(R.string.setup_allow),
+                done = bluetooth,
+                onClick = askBluetooth,
             )
             Step(
                 title = stringResource(R.string.setup_battery_title),

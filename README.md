@@ -17,8 +17,7 @@ Needs Android Studio, NDK 29.0.14206865, rustup with the `aarch64-linux-android`
 `cargo install cargo-ndk`. Open the folder in Android Studio and run `app`. Gradle builds the Rust part.
 From a terminal, use JDK 21 or 25: `./gradlew :app:assemblePlayDebug`.
 
-The Windows app (`Downloads\Ecolink`) builds this same core by path. It uses the `store` feature, an
-SQLCipher database, which needs `OPENSSL_SRC_PERL` to point to a native Windows Perl. Android does not use
+The Windows app builds this same core. It uses the `store` feature, an SQLCipher database, which needs `OPENSSL_SRC_PERL` to point to a native Windows Perl. Android does not use
 it yet. After changing the core, run the tests of both apps, and never change protocol field numbers, close
 codes, the `ecolink:` prefix or the hash and exporter labels without updating both.
 
@@ -36,6 +35,18 @@ Scan the code with the app. Phone and PC must be on the same network, and Window
 
 Paired devices are found with mDNS (`_ecolink._udp`) and signed broadcasts on UDP 47801, so a changed address
 does not matter. Mobile devices call the PC on UDP 47800, or on another port if that one is taken.
+
+## Wake-up calls
+
+**Wake** on a device makes it ring, without any server:
+
+- Connected: a message on the encrypted session.
+- Android device asleep, or its app closed by the system: a Bluetooth LE advertisement, which Android delivers
+  to the app even when it is not running. It is a keyed hash that only the called device recognizes and that
+  expires after a few minutes. Both devices need Bluetooth on and must be within range.
+- PC asleep: Wake-on-LAN. This depends on the PC's hardware and settings, above all over Wi-Fi.
+
+It cannot reach a device that is switched off, or an app the user has force-stopped in the Android settings.
 
 ## How pairing works
 
