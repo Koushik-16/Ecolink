@@ -31,6 +31,7 @@ import com.example.ecolink.Settings
 import com.example.ecolink.calls.CallCenter
 import com.example.ecolink.notifications.NotificationCenter
 import com.example.ecolink.notifications.NotificationMirror
+import com.example.ecolink.sms.SmsCenter
 import com.example.ecolink.ui.setup.Step
 import com.example.ecolink.ui.setup.isGranted
 import com.example.ecolink.ui.setup.rememberPermissionRequest
@@ -152,5 +153,27 @@ internal fun CallSettings(center: CallCenter) {
             val roles = context.getSystemService(RoleManager::class.java)
             askRole.launch(roles.createRequestRoleIntent(RoleManager.ROLE_DIALER))
         },
+    )
+}
+
+/** Only shown in editions that may read text messages. */
+@Composable
+internal fun SmsSettings(center: SmsCenter) {
+    var allowed by remember { mutableStateOf(center.isAllowed) }
+    fun refresh() {
+        allowed = center.isAllowed
+        center.permissionsChanged()
+    }
+    LifecycleResumeEffect(Unit) {
+        refresh()
+        onPauseOrDispose {}
+    }
+    val ask = rememberPermissionRequest(*SmsCenter.PERMISSIONS.toTypedArray()) { refresh() }
+    Step(
+        title = stringResource(R.string.settings_sms_title),
+        text = stringResource(R.string.settings_sms_text),
+        button = stringResource(R.string.setup_allow),
+        done = allowed,
+        onClick = ask,
     )
 }

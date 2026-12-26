@@ -38,6 +38,7 @@ import com.example.ecolink.Settings
 import com.example.ecolink.calls.CallCenter
 import com.example.ecolink.files.SharedFiles
 import com.example.ecolink.notifications.NotificationCenter
+import com.example.ecolink.sms.SmsCenter
 import com.example.ecolink.ui.BackBar
 import com.example.ecolink.ui.setup.Step
 import com.example.ecolink.ui.setup.isGranted
@@ -53,6 +54,7 @@ class SettingsViewModel @Inject constructor(
     private val files: SharedFiles,
     val notifications: NotificationCenter,
     val calls: CallCenter,
+    val sms: SmsCenter,
 ) : ViewModel() {
     fun folders() = files.addedFolders()
 
@@ -130,6 +132,7 @@ fun SettingsScreen(onClose: () -> Unit, model: SettingsViewModel = hiltViewModel
             }
             NotificationSettings(model.settings, model.notifications)
             if (model.calls.hasPhone) CallSettings(model.calls)
+            if (model.sms.isOffered) SmsSettings(model.sms)
             Section(R.string.clipboard_title)
             Toggle(
                 R.string.settings_clipboard_title, R.string.settings_clipboard_text, values.receiveClipboard,

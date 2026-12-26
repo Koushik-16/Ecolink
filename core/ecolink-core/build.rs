@@ -1,5 +1,5 @@
 /// Protocol messages the apps use directly.
-const RECORDS: [&str; 20] = [
+const RECORDS: [&str; 27] = [
     "ClipboardItem",
     "NotificationInfo",
     "NotificationButton",
@@ -14,6 +14,13 @@ const RECORDS: [&str; 20] = [
     "ContactInfo",
     "RecentCallInfo",
     "PointerInput",
+    "SmsThreads",
+    "SmsThread",
+    "SmsRequest",
+    "SmsPage",
+    "SmsMessage",
+    "SmsSend",
+    "SmsResult",
     "StreamOptions",
     "CameraOptions",
     "StreamInfo",

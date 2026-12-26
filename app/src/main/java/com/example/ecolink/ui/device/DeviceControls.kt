@@ -7,15 +7,19 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -146,15 +150,23 @@ fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePa
     )
     Column {
         nowPlaying?.let { NowPlaying(it, model::play) }
-        for ((control, running) in controls) {
-            ControlRow(control, running) {
-                when (control) {
-                    Control.SendFiles -> pickFiles.launch(arrayOf("*/*"))
-                    Control.SendFolder -> pickFolder.launch(null)
-                    Control.SendClipboard -> model.sendClipboard()
-                    Control.Browse -> pages.onBrowse(device.peer.deviceId)
-                    Control.Calls -> pages.onCalls(device.peer.deviceId)
-                    else -> model.toggle(control, running)
+        for ((group, members) in controls.groupBy { (control) -> control.group }) {
+            Text(
+                stringResource(group.title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 16.dp, top = 16.dp),
+            )
+            for ((control, running) in members) {
+                ControlRow(control, running) {
+                    when (control) {
+                        Control.SendFiles -> pickFiles.launch(arrayOf("*/*"))
+                        Control.SendFolder -> pickFolder.launch(null)
+                        Control.SendClipboard -> model.sendClipboard()
+                        Control.Browse -> pages.onBrowse(device.peer.deviceId)
+                        Control.Calls -> pages.onCalls(device.peer.deviceId)
+                        else -> model.toggle(control, running)
+                    }
                 }
             }
         }
@@ -165,6 +177,8 @@ fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePa
 @Composable
 private fun NowPlaying(info: NowPlayingInfo, onAction: (String) -> Unit) {
     ListItem(
+        // The menu and the page have different backgrounds.
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         overlineContent = { Text(info.appName) },
         headlineContent = { Text(info.title) },
         supportingContent = {
@@ -186,6 +200,14 @@ private fun NowPlaying(info: NowPlayingInfo, onAction: (String) -> Unit) {
 }
 
 @get:StringRes
+private val ControlGroup.title: Int
+    get() = when (this) {
+        ControlGroup.Share -> R.string.control_group_share
+        ControlGroup.Live -> R.string.control_group_live
+        ControlGroup.Sound -> R.string.control_group_sound
+    }
+
+@get:StringRes
 private val Control.title: Int
     get() = when (this) {
         Control.SendFiles -> R.string.device_send_files
@@ -204,6 +226,8 @@ private val Control.title: Int
 @Composable
 private fun ControlRow(control: Control, running: Boolean, onClick: () -> Unit) {
     ListItem(
+        // The menu and the page have different backgrounds.
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         headlineContent = { Text(stringResource(control.title)) },
         trailingContent = if (!running) null else {
             { Text(stringResource(R.string.link_stop), color = MaterialTheme.colorScheme.error) }

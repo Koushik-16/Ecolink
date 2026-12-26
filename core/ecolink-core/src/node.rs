@@ -63,7 +63,7 @@ pub struct NodeConfig {
     /// MAC addresses for Wake-on-LAN. Only a PC has a use for this.
     pub wake_macs: Vec<Vec<u8>>,
     /// What this device can do for others, so they can hide the rest: `files`,
-    /// `browse`, `clipboard`, `notifications`, `player`, `calls`, `dialer`,
+    /// `browse`, `clipboard`, `notifications`, `player`, `calls`, `dialer`, `sms`,
     /// `screen`, `camera`, `system_audio`, `microphone`, `speaker`, `input`.
     pub features: Vec<String>,
     /// Received files are saved here. `None`: files are refused.

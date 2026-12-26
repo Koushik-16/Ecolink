@@ -183,6 +183,9 @@
     <string name="devices_controls">Controls</string>
     <string name="device_browse">Browse its files</string>
     <string name="device_calls">Calls</string>
+    <string name="control_group_share">Files and clipboard</string>
+    <string name="control_group_live">Live</string>
+    <string name="control_group_sound">Sound</string>
     <string name="control_share_screen">Show this screen there</string>
     <string name="control_share_camera">Use this camera there</string>
     <string name="control_share_sound">Play this device\'s sound there</string>
@@ -229,6 +232,9 @@
     <string name="settings_calls_text">See who is calling, answer, end and start calls.</string>
     <string name="settings_contacts_title">Contact names</string>
     <string name="settings_contacts_text">Shows names instead of numbers and lets you search contacts on your PC and tablet.</string>
+    <string name="settings_sms_title">Text messages on your PC</string>
+    <string name="settings_sms_text">Read and send text messages from your PC. Your plan\'s normal prices apply.</string>
+    <string name="sms_failed">The phone could not send the message.</string>
     <string name="settings_phone_title">Use EcoLink as phone app</string>
     <string name="settings_phone_text">Needed to mute, hold, merge and move the sound of calls from another device, and to see recent calls.</string>
 </resources>

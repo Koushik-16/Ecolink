@@ -142,6 +142,11 @@ message AppMessage {
     CallInput call_input = 8;
     PhoneBookInfo phone_book = 9;
     PointerInput pointer_input = 10;
+    SmsThreads sms_threads = 11;
+    SmsRequest sms_request = 12;
+    SmsPage sms_page = 13;
+    SmsSend sms_send = 14;
+    SmsResult sms_result = 15;
   }
 }
 
@@ -242,6 +247,57 @@ message RecentCallInfo {
   int64 at_ms = 3;
   string kind = 4;  // incoming, outgoing, missed
   uint32 duration_s = 5;
+}
+
+// The latest conversations, newest first. A phone with the feature `sms` sends
+// this to the PC after connecting and whenever something changes.
+message SmsThreads {
+  repeated SmsThread threads = 1;
+}
+
+message SmsThread {
+  string id = 1;
+  string name = 2;    // of the contact, or empty
+  repeated string numbers = 3;  // more than one in a group
+  string last_text = 4;
+  int64 at_ms = 5;
+  uint32 unread = 6;
+}
+
+// Asks for messages of one conversation; the answer is an SmsPage.
+message SmsRequest {
+  string thread_id = 1;
+  int64 before_ms = 2;  // only older ones; 0 for the latest
+  uint32 limit = 3;
+  bool mark_read = 4;   // the user is looking at the conversation
+}
+
+message SmsPage {
+  string thread_id = 1;
+  repeated SmsMessage messages = 2;  // newest first
+  bool has_more = 3;
+  int64 before_ms = 4;  // from the request
+}
+
+message SmsMessage {
+  string id = 1;
+  string text = 2;
+  int64 at_ms = 3;
+  bool outgoing = 4;
+  string state = 5;   // received, sending, sent, failed
+  string sender = 6;  // number, only in groups
+}
+
+message SmsSend {
+  string send_id = 1;  // chosen by the sender, comes back in SmsResult
+  string number = 2;
+  string text = 3;
+}
+
+message SmsResult {
+  string send_id = 1;
+  bool sent = 2;
+  string error = 3;  // for people, empty if sent
 }
 
 // Remote control of a mirrored screen. Positions are 0 to 1.

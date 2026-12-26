@@ -4,11 +4,21 @@ import com.example.ecolink.core.DeviceKind
 import com.example.ecolink.core.StreamKind
 import com.example.ecolink.link.LinkedDevice
 
-/** Everything one device can offer in its controls menu. */
-enum class Control {
-    SendFiles, SendFolder, SendClipboard, Browse, Calls,
-    ShareScreen, ShareCamera, ShareSound, ShareMicrophone,
-    PlaySound, Listen,
+enum class ControlGroup { Share, Live, Sound }
+
+/** Everything one device can offer in its controls menu, in the order shown. */
+enum class Control(val group: ControlGroup) {
+    SendFiles(ControlGroup.Share),
+    SendFolder(ControlGroup.Share),
+    SendClipboard(ControlGroup.Share),
+    Browse(ControlGroup.Share),
+    Calls(ControlGroup.Live),
+    ShareScreen(ControlGroup.Live),
+    ShareCamera(ControlGroup.Live),
+    ShareSound(ControlGroup.Sound),
+    ShareMicrophone(ControlGroup.Sound),
+    PlaySound(ControlGroup.Sound),
+    Listen(ControlGroup.Sound),
 }
 
 /** The stream a control starts or stops, and whether it is played here. */
