@@ -46,7 +46,9 @@ typealias OpenStream = (StreamInfo) -> MediaSender
 /** A running live stream. */
 interface Share {
     fun keyFrame() {}
-    fun change(options: CameraOptions) {}
+
+    /** Applies the parts that matter for this kind of stream. */
+    fun change(state: StreamState) {}
     fun stop()
 }
 
@@ -64,7 +66,7 @@ private fun bitrate(options: StreamOptions, mime: String, width: Int, height: In
 class ScreenShare(
     private val context: Context,
     private val projection: MediaProjection,
-    private val options: StreamOptions,
+    private var options: StreamOptions,
     private val open: OpenStream,
     private val onEnded: () -> Unit,
 ) : Share {
@@ -73,6 +75,7 @@ class ScreenShare(
     private val chosen = ChosenEncoder.find(options.codecs) ?: throw IOException("No common video codec")
     private var encoder: VideoEncoder? = null
     private var display: VirtualDisplay? = null
+    private var source = 0 to 0
     private var size = 0 to 0
     private var stopped = false
 
@@ -97,6 +100,18 @@ class ScreenShare(
         handler.post { encoder?.requestKeyFrame() }
     }
 
+    override fun change(state: StreamState) {
+        handler.post {
+            val old = options
+            options = state.options
+            val same = old.maxSize == options.maxSize && old.maxFps == options.maxFps &&
+                old.bitrateKbps == options.bitrateKbps
+            if (same || encoder == null) return@post
+            size = 0 to 0
+            guarded { show(source.first, source.second) }
+        }
+    }
+
     override fun stop() {
         handler.post {
             stopped = true
@@ -119,6 +134,7 @@ class ScreenShare(
     }
 
     private fun show(width: Int, height: Int) {
+        source = width to height
         val fitted = fitSize(width, height, options.maxSize.toInt())
         if (fitted == size) return
         size = fitted
@@ -150,7 +166,7 @@ class ScreenShare(
 class CameraShare(
     private val context: Context,
     private val owner: LifecycleOwner,
-    private val options: StreamOptions,
+    private var options: StreamOptions,
     private val open: OpenStream,
     private val onEnded: () -> Unit,
 ) : Share {
@@ -159,7 +175,7 @@ class CameraShare(
     private val worker = Executor { handler.post(it) }
     private val chosen = ChosenEncoder.find(options.codecs) ?: throw IOException("No common video codec")
     private val fps = (options.maxFps.toInt().takeIf { it > 0 } ?: 30).coerceAtMost(30)
-    private var settings = options.camera ?: CameraOptions(front = false, zoom = 1f, torch = false)
+    private val settings get() = options.camera ?: CameraOptions(front = false, zoom = 1f, torch = false)
     private var provider: ProcessCameraProvider? = null
     private var preview: Preview? = null
     private var camera: Camera? = null
@@ -198,10 +214,17 @@ class CameraShare(
         encoder?.requestKeyFrame()
     }
 
-    override fun change(options: CameraOptions) {
-        val turned = options.front != settings.front
-        settings = options
-        if (turned) bind() else applySettings()
+    override fun change(state: StreamState) {
+        val old = options
+        val wasFront = settings.front
+        options = state.options
+        val same = wasFront == settings.front && old.maxSize == options.maxSize &&
+            old.bitrateKbps == options.bitrateKbps
+        try {
+            if (same) applySettings() else bind()
+        } catch (e: RuntimeException) {
+            fail(e)
+        }
     }
 
     override fun stop() {
@@ -291,6 +314,9 @@ class AudioShare private constructor(
     @Volatile
     private var stopped = false
 
+    @Volatile
+    private var muted = false
+
     init {
         Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
@@ -319,10 +345,14 @@ class AudioShare private constructor(
             val time = start + packets++ * 10_000
             // Silence costs battery and network for nothing. The end of a sound is still sent.
             silent = if (data.all { it == 0.toByte() }) silent + 1 else 0
-            if (silent > SILENT_PACKETS) continue
+            if (muted || silent > SILENT_PACKETS) continue
             if (sender.send(MediaFrame(data, time, true)) == SendOutcome.CLOSED) break
         }
         sender.stop()
+    }
+
+    override fun change(state: StreamState) {
+        muted = state.muted
     }
 
     override fun stop() {
@@ -368,6 +398,9 @@ class AudioShare private constructor(
 
 /** Plays sound from another device with as little delay as possible. */
 class SoundPlayer(private val stream: MediaReceiver, info: StreamInfo, onEnded: () -> Unit) : Share {
+    @Volatile
+    private var volume = 1f
+
     init {
         val rate = info.sampleRate.toInt()
         val channels = info.channels.toInt()
@@ -395,7 +428,12 @@ class SoundPlayer(private val stream: MediaReceiver, info: StreamInfo, onEnded: 
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             try {
                 track.play()
+                var applied = 1f
                 while (true) {
+                    if (applied != volume) {
+                        applied = volume
+                        track.setVolume(applied)
+                    }
                     // Null ends the stream. A pause only means that nothing plays there.
                     val frame = stream.next() ?: break
                     if (track.write(frame.data, 0, frame.data.size) < 0) break
@@ -406,6 +444,10 @@ class SoundPlayer(private val stream: MediaReceiver, info: StreamInfo, onEnded: 
                 onEnded()
             }
         }, "sound player").start()
+    }
+
+    override fun change(state: StreamState) {
+        volume = if (state.muted) 0f else state.volume
     }
 
     override fun stop() = stream.stop()

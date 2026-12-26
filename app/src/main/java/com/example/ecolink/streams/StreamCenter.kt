@@ -35,6 +35,9 @@ import kotlinx.coroutines.launch
 /** One live stream. [incoming] ones are sounds played here. */
 data class StreamKey(val deviceId: String, val kind: StreamKind, val incoming: Boolean = false)
 
+/** How a stream looks and sounds now. */
+data class StreamState(val options: StreamOptions, val muted: Boolean = false, val volume: Float = 1f)
+
 /** Decides which live streams run. [StreamService] runs them. */
 @Singleton
 class StreamCenter @Inject constructor(
@@ -46,13 +49,18 @@ class StreamCenter @Inject constructor(
     private val notifications = context.getSystemService(NotificationManager::class.java)
 
     /** Asked for, but not allowed by the user yet. */
-    private val requests = ConcurrentHashMap<StreamKey, StreamOptions>()
+    private val requests = ConcurrentHashMap<StreamKey, StreamState>()
 
     /** Sounds that arrived and wait for the service, with the core's stream id. */
     val arrived = ConcurrentHashMap<StreamKey, Pair<ULong, StreamInfo>>()
 
-    private val _running = MutableStateFlow(emptySet<StreamKey>())
+    private val _running = MutableStateFlow(emptyMap<StreamKey, StreamState>())
     val running = _running.asStateFlow()
+
+    private val _prepared = MutableStateFlow(emptyMap<StreamKey, StreamState>())
+
+    /** What the user chose for streams that are not running. */
+    val prepared = _prepared.asStateFlow()
 
     @Volatile
     var service: StreamService? = null
@@ -93,9 +101,16 @@ class StreamCenter @Inject constructor(
     private fun control(key: StreamKey, action: StreamAction) {
         when (action) {
             is StreamAction.Request -> {
-                requests[key] = action.v1
-                // Asked again with a running stream: the receiver lost its picture.
-                if (key in running.value) service?.keyFrame(key) else ask(key)
+                val current = running.value[key]
+                val wanted = (current ?: StreamState(action.v1)).copy(options = action.v1)
+                if (current == null) {
+                    requests[key] = wanted
+                    ask(key)
+                } else {
+                    // Asked again: the receiver lost its picture or wants another one.
+                    if (wanted != current) change(key, wanted)
+                    service?.keyFrame(key)
+                }
             }
             is StreamAction.Stop -> {
                 requests.remove(key)
@@ -103,7 +118,9 @@ class StreamCenter @Inject constructor(
                 service?.stop(key)
             }
             is StreamAction.KeyFrame -> service?.keyFrame(key)
-            is StreamAction.Camera -> service?.change(key, action.v1)
+            is StreamAction.Camera -> running.value[key]?.let { current ->
+                change(key, current.copy(options = current.options.copy(camera = action.v1)))
+            }
         }
     }
 
@@ -113,20 +130,31 @@ class StreamCenter @Inject constructor(
             notifications.cancel(it.tag, REQUEST)
         }
         arrived.keys.removeAll { it.deviceId == deviceId }
-        running.value.filter { it.deviceId == deviceId }.forEach { service?.stop(it) }
+        running.value.keys.filter { it.deviceId == deviceId }.forEach { service?.stop(it) }
     }
 
     fun deviceName(id: String): String =
         link.state.value.devices.find { it.peer.deviceId == id }?.peer?.name.orEmpty()
 
-    fun options(key: StreamKey): StreamOptions = requests[key] ?: DEFAULT_OPTIONS
+    /** What a stream that starts now should look like. */
+    fun initial(key: StreamKey): StreamState = requests[key] ?: prepared.value[key] ?: StreamState(DEFAULT_OPTIONS)
+
+    /** Applies at once to a running stream, and otherwise when it starts. */
+    fun change(key: StreamKey, state: StreamState) {
+        // The next stream starts the same way, but never muted or with the light on.
+        val camera = state.options.camera?.copy(torch = false, zoom = 1f)
+        _prepared.update { it + (key to state.copy(options = state.options.copy(camera = camera), muted = false)) }
+        if (key !in running.value) return
+        _running.update { if (key in it) it + (key to state) else it }
+        service?.change(key, state)
+    }
 
     // ---- Started on this device ----
 
     /** Shares something of this device; Android then asks the user. Call from a visible window. */
     fun share(deviceId: String, kind: StreamKind) {
         val key = StreamKey(deviceId, kind)
-        requests[key] = DEFAULT_OPTIONS
+        requests.remove(key)
         context.startActivity(StreamRequestActivity.intent(context, key))
     }
 
@@ -150,7 +178,7 @@ class StreamCenter @Inject constructor(
 
     fun started(key: StreamKey) {
         notifications.cancel(key.tag, REQUEST)
-        _running.update { it + key }
+        _running.update { it + (key to initial(key)) }
         log.add(ActivityKind.STREAM, key.deviceId)
     }
 

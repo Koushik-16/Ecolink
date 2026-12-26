@@ -336,3 +336,54 @@ fn unpairing_while_offline_is_noticed_later() {
     let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, port_of(&pc_record), vec![]);
     assert_eq!(phone.wait_removed(), pc.node.device_id());
 }
+
+/// Follows a node's saved device list, as the apps do.
+fn save(peers: &mut Vec<PeerRecord>, event: NodeEvent) {
+    if let NodeEvent::Paired { peer } | NodeEvent::PeerUpdated { peer } = event {
+        peers.retain(|p| p.device_id != peer.device_id);
+        peers.push(peer);
+    }
+}
+
+#[test]
+fn a_pc_connects_its_devices_with_each_other_once() {
+    let (pc_keys, tablet_keys) = (generate_identity(), generate_identity());
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, 0, vec![]);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    let tablet = Device::start("Sofa", DeviceKind::Tablet, &tablet_keys, 0, vec![]);
+    let (phone_id, tablet_id) = (phone.node.device_id(), tablet.node.device_id());
+    let pc_record = phone.node.pair(pc.code()).unwrap();
+    tablet.node.pair(pc.code()).unwrap();
+
+    let met = |device: &Device, other: &str| {
+        device.wait("introduced", |e| match e {
+            NodeEvent::Paired { peer } if peer.device_id == other => Some(peer.name),
+            _ => None,
+        })
+    };
+    assert_eq!(met(&phone, &tablet_id), "Sofa");
+    assert_eq!(met(&tablet, &phone_id), "Pocket");
+    while phone.wait_up() != tablet_id {}
+    while tablet.wait_up() != phone_id {}
+
+    // The PC remembers that both have confirmed.
+    let mut saved = vec![];
+    while saved.len() < 2 || saved.iter().any(|p: &PeerRecord| p.introduced.is_empty()) {
+        save(&mut saved, pc.wait("saved", Some));
+    }
+
+    // Unpaired by the user, they stay apart when the PC comes back.
+    phone.node.unpair(tablet_id.clone());
+    assert_eq!(tablet.wait_removed(), phone_id);
+    pc.node.stop();
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, port_of(&pc_record), saved);
+    let mut back = vec![pc.wait_up(), pc.wait_up()];
+    back.sort();
+    let mut both = vec![phone_id, tablet_id];
+    both.sort();
+    assert_eq!(back, both);
+    std::thread::sleep(Duration::from_secs(2));
+    for device in [&phone, &tablet] {
+        assert!(!device.events.try_iter().any(|e| matches!(e, NodeEvent::Paired { .. })));
+    }
+}

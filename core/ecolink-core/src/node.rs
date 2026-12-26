@@ -41,7 +41,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
 /// Connections that have not yet proved they belong to a paired device.
 const MAX_GREETINGS: usize = 16;
-const MAX_ENDPOINTS: usize = 4;
+pub(crate) const MAX_ENDPOINTS: usize = 4;
 /// A woken device needs some time to connect; later calls would only surprise.
 const WAKE_CALL_LIFETIME: Duration = Duration::from_secs(90);
 
@@ -177,6 +177,7 @@ impl Node {
             network_change: watch::Sender::new(()),
             status: watch::Sender::default(),
             wake_calls: Mutex::default(),
+            introductions: Mutex::default(),
             wake_change: watch::Sender::new(()),
         });
         runtime.spawn(inner.clone().accept_loop());
@@ -459,7 +460,7 @@ impl Drop for Node {
 pub(crate) struct Inner {
     pub(crate) id: String,
     pub(crate) identity: Identity,
-    device: DeviceInfo,
+    pub(crate) device: DeviceInfo,
     wake_macs: Vec<Vec<u8>>,
     features: Vec<String>,
     pub(crate) receive_folder: Option<PathBuf>,
@@ -473,8 +474,8 @@ pub(crate) struct Inner {
     listener: Arc<dyn NodeListener>,
     pub(crate) tasks: Handle,
     // Lock order: peers, then sessions, then links. Events are sent unlocked.
-    peers: Mutex<HashMap<String, PeerRecord>>,
-    sessions: Mutex<HashMap<String, Session>>,
+    pub(crate) peers: Mutex<HashMap<String, PeerRecord>>,
+    pub(crate) sessions: Mutex<HashMap<String, Session>>,
     links: Mutex<HashMap<String, Link>>,
     offer: Mutex<Option<ActiveOffer>>,
     session_change: watch::Sender<()>,
@@ -483,9 +484,11 @@ pub(crate) struct Inner {
     /// Wake-up calls that have not been delivered yet.
     wake_calls: Mutex<HashMap<String, Instant>>,
     wake_change: watch::Sender<()>,
+    /// Devices the PC has just introduced.
+    pub(crate) introductions: Mutex<HashMap<String, Instant>>,
 }
 
-struct Session {
+pub(crate) struct Session {
     connection: Connection,
     /// Messages for the control stream.
     outbox: queue::UnboundedSender<Body>,
@@ -499,7 +502,7 @@ struct Link {
 }
 
 /// An authenticated connection to a paired device.
-struct Established {
+pub(crate) struct Established {
     device_id: String,
     connection: Connection,
     // Closing it ends the session.
@@ -518,7 +521,7 @@ impl Inner {
         lock(&self.sessions).get(id).map(|s| s.connection.clone()).ok_or(CoreError::NotConnected)
     }
 
-    fn send_control(&self, id: &str, body: Body) -> Result<(), CoreError> {
+    pub(crate) fn send_control(&self, id: &str, body: Body) -> Result<(), CoreError> {
         let sessions = lock(&self.sessions);
         let session = sessions.get(id).ok_or(CoreError::NotConnected)?;
         session.outbox.send(body).map_err(|_| CoreError::NotConnected)
@@ -698,6 +701,13 @@ impl Inner {
             Ok(Ok(paired)) => paired,
             failed => {
                 connection.close(CLOSE_SHUTDOWN, b"");
+                // The PC introduced this very device at the same moment.
+                let id = device_id(&offer.sign_public);
+                if self.is_just_introduced(&id)
+                    && let Some(peer) = lock(&self.peers).get(&id)
+                {
+                    return Ok(peer.clone());
+                }
                 return Err(failed.map_or(CoreError::ConnectionLost, |r| r.err().unwrap()));
             }
         };
@@ -788,7 +798,7 @@ impl Inner {
     }
 
     /// Replaces the task that keeps the link to one device alive.
-    fn spawn_link(self: &Arc<Self>, id: String, first: Option<Established>) {
+    pub(crate) fn spawn_link(self: &Arc<Self>, id: String, first: Option<Established>) {
         let found = Arc::new(Notify::new());
         let task = self.tasks.spawn(self.clone().keep_linked(id.clone(), first, found.clone()));
         let old = lock(&self.links).insert(id, Link { task: task.abort_handle(), found });
@@ -822,11 +832,11 @@ impl Inner {
                         backoff = MIN_BACKOFF;
                     }
                 }
-                Ok(Err(DialError::NotPaired)) => {
+                Ok(Err(DialError::NotPaired)) if !self.is_just_introduced(&id) => {
                     self.forget(&id);
                     return;
                 }
-                Ok(Err(DialError::Failed)) | Err(_) => {}
+                Ok(Err(_)) | Err(_) => {}
             }
             tokio::select! {
                 () = sleep(backoff) => backoff = (backoff * 2).min(MAX_BACKOFF),
@@ -876,6 +886,7 @@ impl Inner {
             features,
         });
         self.tasks.spawn(self.clone().accept_streams(id.clone(), connection.clone()));
+        self.introduce(&id);
 
         // Messages from newer versions are read and ignored.
         let ended = async {
@@ -894,6 +905,8 @@ impl Inner {
                             self.emit(NodeEvent::StreamControl { device_id: id.clone(), kind, action });
                         }
                     }
+                    Some(Body::Introduction(other)) => self.meet(&id, other),
+                    Some(Body::Introduced(done)) => self.introduced(&id, done.device_id),
                     Some(Body::WakeUp(_)) => self.emit(NodeEvent::WakeUp { device_id: id.clone() }),
                     _ => {}
                 }
@@ -1037,7 +1050,7 @@ impl Inner {
     }
 
     /// False if this would be a second PC.
-    fn save_paired(&self, peer: &PeerRecord) -> bool {
+    pub(crate) fn save_paired(&self, peer: &PeerRecord) -> bool {
         {
             let mut peers = lock(&self.peers);
             if !self.may_pair(&peers, &peer.device_id, peer.kind) {
@@ -1123,6 +1136,7 @@ fn new_peer(key: [u8; 32], hello: &proto::Hello, kx_public_key: Vec<u8>, address
         endpoints: Vec::new(),
         paired_at_ms: now.as_millis().try_into().unwrap_or(0),
         wake_macs: Vec::new(),
+        introduced: Vec::new(),
     };
     describe(&mut peer, hello, address);
     peer

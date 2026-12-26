@@ -25,7 +25,7 @@
     <string name="setup_bluetooth_title">Wake-up calls</string>
     <string name="setup_bluetooth_text">Uses Bluetooth, so nearby devices can wake this one when it is asleep. Optional.</string>
     <string name="setup_battery_title">Run in the background</string>
-    <string name="setup_battery_text">In the list that opens, choose EcoLink and turn off battery optimisation, so connections survive when the screen is off. Optional.</string>
+    <string name="setup_battery_text">In the list that opens, choose EcoLink and turn off battery optimisation, so this device stays online when it is locked.</string>
     <string name="setup_allow">Allow</string>
     <string name="setup_allowed">Allowed</string>
     <string name="setup_open">Open</string>
@@ -237,4 +237,46 @@
     <string name="sms_failed">The phone could not send the message.</string>
     <string name="settings_phone_title">Use EcoLink as phone app</string>
     <string name="settings_phone_text">Needed to mute, hold, merge and move the sound of calls from another device, and to see recent calls.</string>
+
+    <string name="background_title">Goes offline when locked</string>
+    <string name="background_text">Android stops EcoLink soon after the screen turns off, so your other devices lose this one. Allow it to run in the background: turn off battery optimisation for EcoLink. If your phone has its own battery switch for apps, allow background use there too.</string>
+    <string name="background_fix">Stay online</string>
+    <string name="control_options">Options</string>
+    <string name="control_send_photos">Send photos and videos</string>
+    <string name="control_new_photos">Send new photos automatically</string>
+    <string name="control_new_photos_text">Every photo and video you take from now on</string>
+    <string name="control_share_screen_text">Asks you first, every time</string>
+    <string name="control_share_camera_text">As a live picture on the PC</string>
+    <string name="control_play_sound_text">Uses this speaker or your headphones</string>
+    <plurals name="control_transfers">
+        <item quantity="one">%1$d file on its way</item>
+        <item quantity="other">%1$d files on their way</item>
+    </plurals>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="muted">Muted</string>
+    <string name="option_size">Picture size</string>
+    <string name="size_hd">HD</string>
+    <string name="size_full_hd">Full HD</string>
+    <string name="size_original">Original</string>
+    <string name="option_rate">Pictures per second</string>
+    <string name="rate_30">30</string>
+    <string name="rate_60">60</string>
+    <string name="option_quality">Quality</string>
+    <string name="quality_saver">Save data</string>
+    <string name="quality_auto">Automatic</string>
+    <string name="quality_best">Best</string>
+    <string name="option_camera">Camera</string>
+    <string name="camera_back">Back</string>
+    <string name="camera_front">Front</string>
+    <string name="option_light">Light</string>
+    <string name="option_zoom">Zoom %1$.1f×</string>
+    <string name="option_sound">Sound</string>
+    <string name="option_volume">Volume %1$d %%</string>
+    <string name="settings_input">Remote control</string>
+    <string name="settings_input_title">Control this device from your PC</string>
+    <string name="settings_input_text">Mouse and keyboard of the PC work here while you share the screen. Turn on EcoLink in the list that opens. EcoLink does not read what is on the screen.</string>
+    <string name="input_label">EcoLink remote control</string>
+    <string name="input_summary">Lets your PC tap and type here while you share the screen.</string>
+    <string name="input_description">While you share this screen with your PC, EcoLink carries out the taps, swipes and typing you do there. It does nothing at other times and does not read what is on the screen.</string>
 </resources>

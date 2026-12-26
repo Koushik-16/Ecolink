@@ -62,6 +62,7 @@ class LinkManager @Inject constructor(
     private val radio: WakeRadio,
     private val alert: WakeAlert,
     private val ownStatus: OwnStatus,
+    private val background: Background,
     private val features: Provider<Set<@JvmSuppressWildcards Feature>>,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -106,6 +107,13 @@ class LinkManager @Inject constructor(
         }
     }
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Waiting times that grew during the night are pointless now.
+            node?.networkChanged()
+        }
+    }
+
     // Wi-Fi drops discovery packets without this lock. It costs battery, so it is
     // held only while a paired device is missing.
     private val multicastLock = context.getSystemService(WifiManager::class.java)
@@ -115,6 +123,7 @@ class LinkManager @Inject constructor(
     init {
         // One consumer keeps events in order and off the core's own threads.
         scope.launch { for (event in events) handle(event) }
+        scope.launch { background.watch(onThawed = { node?.networkChanged() }) }
         scope.launch {
             state.map { it.isSearching }.distinctUntilChanged().collect { searching ->
                 if (searching) multicastLock.acquire() else multicastLock.release()
@@ -144,6 +153,7 @@ class LinkManager @Inject constructor(
                 connectivity.unregisterNetworkCallback(networkCallback)
                 ownStatus.stop()
                 context.unregisterReceiver(bluetoothReceiver)
+                context.unregisterReceiver(screenReceiver)
                 // Not closed: another thread may still hold it, and calls on a
                 // stopped node are harmless. The garbage collector frees it.
                 stopping.stop()
@@ -225,6 +235,9 @@ class LinkManager @Inject constructor(
             bluetoothReceiver,
             IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
             Context.RECEIVER_NOT_EXPORTED,
+        )
+        context.registerReceiver(
+            screenReceiver, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED,
         )
         listenForCalls()
     }

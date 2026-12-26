@@ -55,6 +55,8 @@ pub struct PeerRecord {
     pub paired_at_ms: i64,
     /// Network adapters a sleeping PC can be woken through; empty for others.
     pub wake_macs: Vec<Vec<u8>>,
+    /// Only on a PC: ids of the devices this one was introduced to.
+    pub introduced: Vec<String>,
 }
 
 impl PeerRecord {
@@ -82,6 +84,7 @@ pub fn encode_peers(peers: Vec<PeerRecord>) -> Vec<u8> {
             endpoints: p.endpoints,
             paired_at_ms: p.paired_at_ms,
             wake_macs: p.wake_macs,
+            introduced: p.introduced,
         })
         .collect();
     proto::StoredPeers { peers }.encode_to_vec()
@@ -106,6 +109,7 @@ pub fn decode_peers(bytes: Vec<u8>) -> Result<Vec<PeerRecord>, CoreError> {
                 endpoints: p.endpoints,
                 paired_at_ms: p.paired_at_ms,
                 wake_macs: p.wake_macs,
+                introduced: p.introduced,
             })
         })
         .collect()
@@ -127,6 +131,7 @@ mod tests {
             endpoints: vec!["192.168.1.5:47800".into()],
             paired_at_ms: 42,
             wake_macs: vec![vec![2, 0, 0, 0, 0, 9]],
+            introduced: vec!["other".into()],
         };
         assert_eq!(decode_peers(encode_peers(vec![peer.clone()])).unwrap(), vec![peer]);
         assert_eq!(decode_peers(vec![0xff, 0xff]), Err(CoreError::InvalidPeers));

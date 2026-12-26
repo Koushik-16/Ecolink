@@ -78,7 +78,27 @@ message Envelope {
     WakeUp wake_up = 5;
     AppMessage app = 6;
     StreamControl stream = 7;
+    Introduction introduction = 8;
+    Introduced introduced = 9;
   }
+}
+
+// The PC tells two of its connected devices about each other, so that they are
+// paired without another QR code. Accepted only from the own PC, and never for
+// another PC. Both sides get one, in any order.
+message Introduction {
+  bytes sign_public_key = 1;
+  bytes kx_public_key = 2;
+  string name = 3;
+  DeviceKind kind = 4;
+  string model = 5;
+  repeated string endpoints = 6;
+}
+
+// The answer. Afterwards the PC never introduces these two again, so that they
+// stay apart when the user unpairs them.
+message Introduced {
+  string device_id = 1;
 }
 
 // The user calls the receiving device from another one: it should ring.
@@ -119,6 +139,8 @@ message StoredPeer {
   repeated string endpoints = 6;
   int64 paired_at_ms = 7;
   repeated bytes wake_macs = 8;
+  // Only on a PC: ids of the devices this one was introduced to.
+  repeated string introduced = 9;
 }
 
 message StoredPeers {

@@ -11,6 +11,7 @@ import android.util.Log
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.FileHandle
 import com.example.ecolink.core.FileSource
+import com.example.ecolink.core.Node
 import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.core.Transfer
 import com.example.ecolink.core.TransferState
@@ -28,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -79,6 +81,22 @@ class TransferCenter @Inject constructor(
             })
         }
 
+    /** Sends one file and returns how it ended. */
+    suspend fun sendAndWait(deviceId: String, uri: Uri): TransferState = try {
+        val (name, modified) = describe(uri)
+        val id = send(deviceId, Chosen(uri, name, modified))
+        transfers.mapNotNull { all -> all.find { it.id == id } }.first { it.state.isFinished }.state
+    } catch (e: IOException) {
+        Log.w(TAG, "A file could not be sent", e)
+        TransferState.CANCELLED
+    } catch (e: SecurityException) {
+        Log.w(TAG, "A file could not be sent", e)
+        TransferState.CANCELLED
+    } catch (e: CoreException) {
+        Log.w(TAG, "A file could not be sent", e)
+        TransferState.FAILED
+    }
+
     /** Sends everything inside a folder chosen in Android's file picker. */
     fun sendFolder(deviceId: String, tree: Uri) {
         scope.launch {
@@ -93,7 +111,7 @@ class TransferCenter @Inject constructor(
     fun resume(id: String) = control { it.resumeTransfer(id) }
     fun clearFinished() = _transfers.update { all -> all.filterNot { it.state.isFinished } }
 
-    private fun control(action: (com.example.ecolink.core.Node) -> Unit) {
+    private fun control(action: (Node) -> Unit) {
         scope.launch { link.current?.let(action) }
     }
 
@@ -111,9 +129,9 @@ class TransferCenter @Inject constructor(
         }
     }
 
-    private suspend fun send(deviceId: String, file: Chosen) {
+    private suspend fun send(deviceId: String, file: Chosen): String {
         val opened = resolver.openFileDescriptor(file.uri, "r") ?: throw IOException("Not available")
-        if (opened.statSize < 0) {
+        return if (opened.statSize < 0) {
             // A stream without a size, for example from a cloud app.
             val copy = File.createTempFile("send", null, context.cacheDir)
             try {
@@ -132,7 +150,8 @@ class TransferCenter @Inject constructor(
         }
     }
 
-    private suspend fun queue(deviceId: String, opened: ParcelFileDescriptor, file: Chosen) {
+    /** Returns the id of the transfer. */
+    private suspend fun queue(deviceId: String, opened: ParcelFileDescriptor, file: Chosen): String =
         // The core closes its own duplicate, unless it refuses the file at once.
         link.withNode { node ->
             val descriptor = opened.dup().detachFd()
@@ -145,7 +164,6 @@ class TransferCenter @Inject constructor(
                 throw e
             }
         }
-    }
 
     private fun describe(uri: Uri): Pair<String, Long> {
         var name: String? = null

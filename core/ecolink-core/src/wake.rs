@@ -136,6 +136,7 @@ mod tests {
             endpoints: vec![],
             paired_at_ms: 0,
             wake_macs: vec![],
+            introduced: vec![],
         };
         (identity, record)
     }

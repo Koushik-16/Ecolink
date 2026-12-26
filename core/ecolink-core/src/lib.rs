@@ -5,6 +5,7 @@ mod browse;
 mod discovery;
 mod error;
 mod identity;
+mod introduce;
 mod media;
 mod model;
 mod net;

@@ -41,6 +41,7 @@ fun EcolinkNavigation() {
     val pages = DevicePages(
         onBrowse = { navigation.navigate(BROWSE + it) { launchSingleTop = true } },
         onCalls = { navigation.navigate(CALLS + it) { launchSingleTop = true } },
+        onTransfers = { navigation.navigate(Page.Transfers.name) { launchSingleTop = true } },
     )
     val back: () -> Unit = { if (!navigation.popBackStack()) toDevices() }
     NavHost(navigation, startDestination = DEVICES) {

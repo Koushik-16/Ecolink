@@ -15,6 +15,7 @@ import android.text.format.Formatter
 import androidx.annotation.StringRes
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,12 +48,14 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.ecolink.R
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.DeviceKind
 import com.example.ecolink.core.PeerRecord
+import com.example.ecolink.link.Background
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkState
 import com.example.ecolink.link.LinkStatus
@@ -74,7 +77,10 @@ import kotlinx.coroutines.launch
 data class DeviceMessage(@param:StringRes val text: Int, val deviceName: String)
 
 @HiltViewModel
-class DevicesViewModel @Inject constructor(private val link: LinkManager) : ViewModel() {
+class DevicesViewModel @Inject constructor(
+    private val link: LinkManager,
+    val background: Background,
+) : ViewModel() {
     val state = link.state
 
     // Kept until the list is visible again after pairing.
@@ -123,9 +129,18 @@ fun DevicesScreen(
             messages.showSnackbar(resources.getString(it.text, it.deviceName))
         }
     }
+    val wasFrozen by model.background.wasFrozen.collectAsStateWithLifecycle()
+    var allowed by remember { mutableStateOf(true) }
+    LifecycleResumeEffect(Unit) {
+        allowed = model.background.isAllowed
+        onPauseOrDispose {}
+    }
+    val context = LocalContext.current
     var controlled by rememberSaveable { mutableStateOf<String?>(null) }
     DevicesContent(
         state, messages, onScan, onShowCode, onOpen, onDevice, model::wake, onControls = { controlled = it },
+        // Allowed but frozen all the same: some brands have a second switch.
+        staysOnline = allowed && !wasFrozen, onStayOnline = { model.background.ask(context) },
     )
     val device = state.devices.find { it.peer.deviceId == controlled }
     if (device != null) {
@@ -172,6 +187,10 @@ private fun ControlsMenu(
                         onDismiss()
                         pages.onCalls(it)
                     },
+                    onTransfers = {
+                        onDismiss()
+                        pages.onTransfers()
+                    },
                 ),
             )
         }
@@ -189,6 +208,8 @@ private fun DevicesContent(
     onDevice: (String) -> Unit,
     onWake: (PeerRecord) -> Unit,
     onControls: (String) -> Unit,
+    staysOnline: Boolean,
+    onStayOnline: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -215,6 +236,7 @@ private fun DevicesContent(
             } else if (state.devices.isEmpty()) {
                 item { EmptyHint() }
             }
+            if (!staysOnline && state.devices.isNotEmpty()) item { BackgroundHint(onStayOnline) }
             items(state.devices, key = { it.peer.deviceId }) { device ->
                 DeviceCard(
                     device,
@@ -239,6 +261,20 @@ private fun EmptyHint() {
             style = MaterialTheme.typography.titleLarge,
         )
         Text(stringResource(R.string.devices_empty_text))
+    }
+}
+
+/** Explains why other devices see this one as offline, and how to change that. */
+@Composable
+private fun BackgroundHint(onClick: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.background_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.background_text), style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = onClick, modifier = Modifier.padding(top = 8.dp)) {
+                Text(stringResource(R.string.background_fix))
+            }
+        }
     }
 }
 
@@ -346,7 +382,7 @@ private fun DeviceCard(
 @Composable
 private fun DevicesPreview() {
     fun peer(id: String, name: String, kind: DeviceKind) =
-        PeerRecord(id, name, kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList())
+        PeerRecord(id, name, kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(), emptyList())
     EcolinkTheme {
         DevicesContent(
             state = LinkState(
@@ -363,6 +399,8 @@ private fun DevicesPreview() {
             onDevice = {},
             onWake = {},
             onControls = {},
+            staysOnline = false,
+            onStayOnline = {},
         )
     }
 }

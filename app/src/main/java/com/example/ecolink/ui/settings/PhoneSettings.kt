@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
+import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS
 import android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +30,7 @@ import com.example.ecolink.NotificationRule
 import com.example.ecolink.R
 import com.example.ecolink.Settings
 import com.example.ecolink.calls.CallCenter
+import com.example.ecolink.input.RemoteInput
 import com.example.ecolink.notifications.NotificationCenter
 import com.example.ecolink.notifications.NotificationMirror
 import com.example.ecolink.sms.SmsCenter
@@ -175,5 +177,24 @@ internal fun SmsSettings(center: SmsCenter) {
         button = stringResource(R.string.setup_allow),
         done = allowed,
         onClick = ask,
+    )
+}
+
+/** Only shown in editions that contain the service. */
+@Composable
+internal fun InputSettings(input: RemoteInput) {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(input.isAllowed) }
+    LifecycleResumeEffect(Unit) {
+        allowed = input.isAllowed
+        onPauseOrDispose {}
+    }
+    Section(R.string.settings_input)
+    Step(
+        title = stringResource(R.string.settings_input_title),
+        text = stringResource(R.string.settings_input_text),
+        button = stringResource(R.string.setup_open),
+        done = allowed,
+        onClick = { context.startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS)) },
     )
 }

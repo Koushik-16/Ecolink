@@ -9,16 +9,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import com.example.ecolink.link.Background
 import com.example.ecolink.link.LinkService
 import com.example.ecolink.ui.EcolinkNavigation
 import com.example.ecolink.ui.setup.SetupScreen
 import com.example.ecolink.ui.setup.canUseLocalNetwork
 import com.example.ecolink.ui.theme.EcolinkTheme
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("app", Context.MODE_PRIVATE) }
+    @Inject lateinit var background: Background
     private var ready by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,7 +29,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             EcolinkTheme {
-                if (ready) EcolinkNavigation() else SetupScreen(onDone = ::finishSetup)
+                if (ready) EcolinkNavigation() else SetupScreen(onBattery = { background.ask(this) }, onDone = ::finishSetup)
             }
         }
     }

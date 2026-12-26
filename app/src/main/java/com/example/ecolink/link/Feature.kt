@@ -4,9 +4,11 @@ import com.example.ecolink.calls.CallCenter
 import com.example.ecolink.clipboard.ClipboardSync
 import com.example.ecolink.core.Node
 import com.example.ecolink.core.NodeEvent
+import com.example.ecolink.files.NewPhotos
 import com.example.ecolink.files.SharedFiles
 import com.example.ecolink.files.TransferCenter
 import com.example.ecolink.history.ActivityLog
+import com.example.ecolink.input.RemoteInput
 import com.example.ecolink.notifications.NotificationCenter
 import com.example.ecolink.notifications.Player
 import com.example.ecolink.sms.SmsCenter
@@ -39,6 +41,8 @@ abstract class FeatureModule {
     @Binds @IntoSet abstract fun notifications(feature: NotificationCenter): Feature
     @Binds @IntoSet abstract fun player(feature: Player): Feature
     @Binds @IntoSet abstract fun calls(feature: CallCenter): Feature
+    @Binds @IntoSet abstract fun newPhotos(feature: NewPhotos): Feature
+    @Binds @IntoSet abstract fun remoteInput(feature: RemoteInput): Feature
     @Binds @IntoSet abstract fun sms(feature: SmsCenter): Feature
     @Binds @IntoSet abstract fun streams(feature: StreamCenter): Feature
 }

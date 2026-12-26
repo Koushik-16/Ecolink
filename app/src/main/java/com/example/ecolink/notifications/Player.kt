@@ -98,8 +98,8 @@ class Player @Inject constructor(
         }
     }
 
-    fun control(deviceId: String, action: String) {
-        link.send(deviceId, FeatureMessage.PlayerCommand(PlayerCommand(action, 0)))
+    fun control(deviceId: String, action: String, positionMs: Long) {
+        link.send(deviceId, FeatureMessage.PlayerCommand(PlayerCommand(action, positionMs)))
     }
 
     /** Prefers what is audible over what was paused. */

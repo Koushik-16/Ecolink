@@ -15,7 +15,6 @@ import android.util.Log
 import androidx.lifecycle.LifecycleService
 import com.example.ecolink.MainActivity
 import com.example.ecolink.R
-import com.example.ecolink.core.CameraOptions
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.StreamKind
 import com.example.ecolink.link.LinkManager
@@ -63,7 +62,9 @@ class StreamService : LifecycleService() {
         try {
             // First the notification: Android requires it before screen, camera or microphone.
             goForeground(shares.keys + key)
-            shares[key] = open(key, intent.getParcelableExtra(PROJECTION, Intent::class.java))
+            val share = open(key, intent.getParcelableExtra(PROJECTION, Intent::class.java))
+            shares[key] = share
+            share.change(center.initial(key))
             center.started(key)
         } catch (e: Exception) {
             Log.w(TAG, "The stream could not start", e)
@@ -75,8 +76,8 @@ class StreamService : LifecycleService() {
 
     fun keyFrame(key: StreamKey) = mainExecutor.execute { shares[key]?.keyFrame() }
 
-    fun change(key: StreamKey, options: CameraOptions) =
-        mainExecutor.execute { shares[key]?.change(options) }
+    fun change(key: StreamKey, state: StreamState) =
+        mainExecutor.execute { shares[key]?.change(state) }
 
     fun stop(key: StreamKey) = mainExecutor.execute { end(key, "") }
 
@@ -95,8 +96,8 @@ class StreamService : LifecycleService() {
         }
         share = when (key.kind) {
             StreamKind.SCREEN ->
-                ScreenShare(this, projection(key.kind, consent), center.options(key), openStream, onEnded)
-            StreamKind.CAMERA -> CameraShare(this, this, center.options(key), openStream, onEnded)
+                ScreenShare(this, projection(key.kind, consent), center.initial(key).options, openStream, onEnded)
+            StreamKind.CAMERA -> CameraShare(this, this, center.initial(key).options, openStream, onEnded)
             StreamKind.MICROPHONE -> AudioShare.microphone(openStream, onEnded)
             StreamKind.SYSTEM_AUDIO -> AudioShare.playback(projection(key.kind, consent), openStream, onEnded)
         }

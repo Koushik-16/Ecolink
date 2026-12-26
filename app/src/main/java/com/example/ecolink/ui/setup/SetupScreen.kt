@@ -83,7 +83,7 @@ private fun Activity.openAppSettings() {
 // Before Android 17 the local network step is already done and never asks.
 @SuppressLint("InlinedApi")
 @Composable
-fun SetupScreen(onDone: () -> Unit) {
+fun SetupScreen(onBattery: () -> Unit, onDone: () -> Unit) {
     val activity = LocalActivity.current ?: return
     fun ignoresBattery() = activity.getSystemService(PowerManager::class.java)
         .isIgnoringBatteryOptimizations(activity.packageName)
@@ -146,11 +146,7 @@ fun SetupScreen(onDone: () -> Unit) {
                 text = stringResource(R.string.setup_battery_text),
                 button = stringResource(R.string.setup_open),
                 done = battery,
-                onClick = {
-                    activity.startActivity(
-                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                    )
-                },
+                onClick = onBattery,
             )
             Button(onClick = onDone, enabled = network, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.setup_continue))

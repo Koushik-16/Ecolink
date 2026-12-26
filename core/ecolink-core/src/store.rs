@@ -20,7 +20,8 @@ CREATE TABLE peers (
     kx_public_key BLOB NOT NULL,
     endpoints TEXT NOT NULL,
     paired_at_ms INTEGER NOT NULL,
-    wake_macs BLOB NOT NULL DEFAULT x''
+    wake_macs BLOB NOT NULL DEFAULT x'',
+    introduced TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
@@ -31,11 +32,15 @@ CREATE TABLE events (
     detail TEXT NOT NULL
 );
 CREATE INDEX events_by_time ON events (at_ms);
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 ";
 const VERSION_1_TO_2: &str = "
 ALTER TABLE peers ADD COLUMN wake_macs BLOB NOT NULL DEFAULT x'';
 PRAGMA user_version = 2;
+";
+const VERSION_2_TO_3: &str = "
+ALTER TABLE peers ADD COLUMN introduced TEXT NOT NULL DEFAULT '';
+PRAGMA user_version = 3;
 ";
 const LOG_RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 const IDENTITY: &str = "identity";
@@ -99,8 +104,9 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode = WAL;")?;
         match version {
             0 => db.execute_batch(&format!("BEGIN; {SCHEMA} COMMIT;"))?,
-            1 => db.execute_batch(&format!("BEGIN; {VERSION_1_TO_2} COMMIT;"))?,
-            2 => {}
+            1 => db.execute_batch(&format!("BEGIN; {VERSION_1_TO_2} {VERSION_2_TO_3} COMMIT;"))?,
+            2 => db.execute_batch(&format!("BEGIN; {VERSION_2_TO_3} COMMIT;"))?,
+            3 => {}
             _ => {
                 let reason = "it was created by a newer version of EcoLink".into();
                 return Err(CoreError::Database { reason });
@@ -149,6 +155,7 @@ impl Store {
                 endpoints: r.get::<_, String>(6)?.lines().map(str::to_owned).collect(),
                 paired_at_ms: r.get(7)?,
                 wake_macs: r.get::<_, Vec<u8>>(8)?.chunks_exact(6).map(<[u8]>::to_vec).collect(),
+                introduced: r.get::<_, String>(9)?.lines().map(str::to_owned).collect(),
             })
         })?;
         Ok(peers.collect::<Result<_, _>>()?)
@@ -156,7 +163,7 @@ impl Store {
 
     pub fn save_peer(&self, peer: PeerRecord) -> Result<(), CoreError> {
         self.db().execute(
-            "INSERT OR REPLACE INTO peers VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT OR REPLACE INTO peers VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 peer.device_id,
                 peer.name,
@@ -166,7 +173,8 @@ impl Store {
                 peer.kx_public_key,
                 peer.endpoints.join("\n"),
                 peer.paired_at_ms,
-                peer.wake_macs.concat()
+                peer.wake_macs.concat(),
+                peer.introduced.join("\n")
             ],
         )?;
         Ok(())
@@ -235,6 +243,7 @@ mod tests {
             endpoints: vec!["10.0.0.1:1".into(), "10.0.0.2:2".into()],
             paired_at_ms: 5,
             wake_macs: vec![vec![2; 6], vec![4; 6]],
+            introduced: vec!["a".into(), "b".into()],
         };
         let store = open(7).unwrap();
         let identity = store.identity().unwrap();
@@ -274,6 +283,7 @@ mod tests {
             .db()
             .execute_batch(
                 "ALTER TABLE peers DROP COLUMN wake_macs;
+                 ALTER TABLE peers DROP COLUMN introduced;
                  INSERT INTO peers VALUES ('a', 'Old', 1, 'M', x'01', x'02', '10.0.0.1:1', 5);
                  PRAGMA user_version = 1;",
             )

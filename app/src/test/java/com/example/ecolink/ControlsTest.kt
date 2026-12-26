@@ -16,7 +16,7 @@ class ControlsTest {
     private val all = setOf("screen", "camera", "microphone", "system_audio", "speaker")
 
     private fun device(kind: DeviceKind, vararg features: String, connected: Boolean = true) = LinkedDevice(
-        PeerRecord("id", "Name", kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList()),
+        PeerRecord("id", "Name", kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(), emptyList()),
         address = if (connected) "192.168.1.5:47800" else null,
         features = features.toSet(),
     )
@@ -25,7 +25,8 @@ class ControlsTest {
     fun onlyFilesCanWaitForADeviceThatIsAway() {
         val away = device(DeviceKind.PC, "files", "browse", "speaker", connected = false)
         assertEquals(
-            listOf(Control.SendFiles, Control.SendFolder), controlsFor(away, all, DeviceKind.PHONE),
+            listOf(Control.SendPhotos, Control.SendFiles, Control.SendFolder),
+            controlsFor(away, all, DeviceKind.PHONE),
         )
     }
 
@@ -34,7 +35,8 @@ class ControlsTest {
         val pc = device(DeviceKind.PC, "files", "browse", "clipboard")
         assertEquals(
             listOf(
-                Control.SendFiles, Control.SendFolder, Control.SendClipboard, Control.Browse,
+                Control.SendPhotos, Control.SendFiles, Control.SendFolder, Control.SendClipboard,
+                Control.Browse, Control.NewPhotos,
                 Control.ShareScreen, Control.ShareCamera,
             ),
             controlsFor(pc, all, DeviceKind.PHONE),
