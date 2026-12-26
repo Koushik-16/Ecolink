@@ -110,7 +110,9 @@ impl MediaSender {
         }
     }
 
-    pub fn close(&self) {
+    /// Ends the stream after the frames already sent. Not called `close`, which
+    /// Kotlin and C# reserve for freeing objects.
+    pub fn stop(&self) {
         lock(&self.frames).take();
     }
 }
@@ -205,7 +207,7 @@ impl MediaReceiver {
     }
 
     /// Ends the stream; the sender notices. Unblocks `next`.
-    pub fn close(&self) {
+    pub fn stop(&self) {
         self.closed.send_replace(true);
     }
 }

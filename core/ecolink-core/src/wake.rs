@@ -151,7 +151,7 @@ mod tests {
 
         let known = [tablet_record, pc_record.clone()];
         assert_eq!(find_caller(&phone, &known, &call, 1000), Some(pc_record.device_id.clone()));
-        assert_eq!(find_caller(&tablet, &[pc_record.clone()], &call, 1000), None);
+        assert_eq!(find_caller(&tablet, std::slice::from_ref(&pc_record), &call, 1000), None);
         assert_eq!(find_caller(&pc, &[phone_record], &call, 1000), None);
         assert_eq!(find_caller(&phone, &[], &call, 1000), None);
     }

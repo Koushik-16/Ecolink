@@ -10,6 +10,11 @@ edition = "2024"
 # Must match the uniffi-bindgen-cs version used by the Windows app.
 uniffi = "=0.32.2"
 
+# Locks held longer than intended have caused a deadlock before.
+[workspace.lints.clippy]
+await_holding_lock = "warn"
+significant_drop_in_scrutinee = "warn"
+
 # Compiles crypto and SQLCipher with optimisation even in debug builds.
 [profile.dev.package."*"]
 opt-level = 2

@@ -58,6 +58,8 @@ enum PairRejection {
   PAIR_REJECTION_NO_OFFER = 1;
   PAIR_REJECTION_EXPIRED = 2;
   PAIR_REJECTION_BAD_PROOF = 3;
+  // A group of devices has at most one PC.
+  PAIR_REJECTION_SECOND_PC = 4;
 }
 
 message PairResponse {
@@ -91,6 +93,9 @@ message DeviceStatus {
   uint64 storage_total = 4;
   // Name of the connected Bluetooth headphones, or empty.
   string headphones = 5;
+  // What the device can do right now; replaces Hello.features. It changes when
+  // the user allows or forbids something. Empty: unchanged.
+  repeated string features = 6;
 }
 
 // Broadcast on UDP port 47801, for networks that block mDNS.
@@ -321,7 +326,8 @@ message FileOffer {
 message FileAnswer {
   bool accepted = 1;
   uint64 offset = 2;
-  // Why the file was not accepted; "cancelled" if the user stopped it earlier.
+  // Why the file was not accepted; "cancelled" if the user stopped it earlier,
+  // "busy" if the same file is still arriving and should be offered again.
   string error = 3;
 }
 

@@ -117,6 +117,46 @@ fn a_code_works_only_once() {
 }
 
 #[test]
+fn a_group_has_at_most_one_pc() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let other_pc = Device::new("Laptop", DeviceKind::Pc);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    assert_eq!(pc.node.pair(other_pc.code()), Err(CoreError::SecondPc));
+
+    phone.node.pair(pc.code()).unwrap();
+    // Refused whichever side scans.
+    assert_eq!(phone.node.pair(other_pc.code()), Err(CoreError::SecondPc));
+    assert_eq!(other_pc.node.pair(phone.code()), Err(CoreError::SecondPc));
+    // The same PC can pair again, and a replaced one can take its place.
+    phone.node.pair(pc.code()).unwrap();
+    phone.node.unpair(pc.node.device_id());
+    phone.node.pair(other_pc.code()).unwrap();
+}
+
+#[test]
+fn a_paired_phone_cannot_turn_into_a_pc() {
+    let phone_keys = generate_identity();
+    let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, vec![]);
+    // Of two mobile devices the one with the lower id connects.
+    let tablet = std::iter::repeat_with(|| Device::new("Pad", DeviceKind::Tablet))
+        .find(|t| t.node.device_id() < phone.node.device_id())
+        .unwrap();
+    let tablet_record = {
+        tablet.node.pair(phone.code()).unwrap();
+        phone.wait_paired()
+    };
+    tablet.wait_up();
+    let port = phone.node.listen_port();
+    phone.node.stop();
+    let _changed = Device::start("Desk", DeviceKind::Pc, &phone_keys, port, vec![tablet_record]);
+    let peer = tablet.wait("PeerUpdated", |e| match e {
+        NodeEvent::PeerUpdated { peer } if peer.name == "Desk" => Some(peer),
+        _ => None,
+    });
+    assert_eq!(peer.kind, DeviceKind::Phone);
+}
+
+#[test]
 fn hidden_replaced_and_expired_codes_are_refused() {
     let pc = Device::new("Desk", DeviceKind::Pc);
     let phone = Device::new("Pocket", DeviceKind::Phone);
@@ -267,7 +307,7 @@ fn battery_status_is_shared() {
     phone.node.set_status(before.clone());
     phone.node.pair(pc.code()).unwrap();
     wait_for(before);
-    let after = DeviceStatus { battery_percent: Some(41), charging: false, ..Default::default() };
+    let after = DeviceStatus { battery_percent: Some(41), features: vec!["calls".into()], ..Default::default() };
     phone.node.set_status(after.clone());
     wait_for(after);
 }

@@ -286,6 +286,91 @@ fn files_with_the_same_name_can_arrive_together() {
     assert_eq!(pc.received().len(), 20);
 }
 
+/// One PC, seven phones and tablets, everyone paired with everyone.
+#[test]
+fn eight_devices_work_at_the_same_time() {
+    let mut devices = vec![Device::new(DeviceKind::Pc)];
+    for number in 0..7 {
+        let new = Device::new(if number % 2 == 0 { DeviceKind::Phone } else { DeviceKind::Tablet });
+        for known in &devices {
+            new.node.pair(known.node.show_code(60_000).unwrap().text).unwrap();
+        }
+        devices.push(new);
+    }
+    for device in &devices {
+        for _ in 1..devices.len() {
+            device.wait("SessionUp", |e| matches!(e, NodeEvent::SessionUp { .. }).then_some(()));
+        }
+    }
+
+    // Everyone sends a file to everyone while all mobile devices stream to the PC.
+    let outside = tempfile::tempdir().unwrap();
+    let file = source(outside.path(), "shared.bin", &sample(4 << 20));
+    let (pc, mobile) = devices.split_first().unwrap();
+    let senders: Vec<_> = mobile
+        .iter()
+        .map(|d| d.node.open_stream(pc.id(), StreamKind::Screen, StreamInfo::default()).unwrap())
+        .collect();
+    for from in &devices {
+        for to in &devices {
+            if from.id() != to.id() {
+                from.node.send_file(to.id(), file.clone()).unwrap();
+            }
+        }
+    }
+    let streams: Vec<_> = mobile.iter().map(|_| wait_stream(pc).0).collect();
+    for number in 0..30 {
+        for sender in &senders {
+            // Dropping is right on an overloaded computer; closing is not.
+            let started = Instant::now();
+            while sender.send(frame(number, true, 20_000)) != SendOutcome::Sent {
+                assert!(started.elapsed() < Duration::from_secs(15), "the stream does not recover");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        for stream in &streams {
+            assert_eq!(stream.next().unwrap().time_us, number);
+        }
+    }
+    for device in &devices {
+        for _ in 0..2 * (devices.len() - 1) {
+            let done = device.wait_transfer(TransferState::Done);
+            assert_eq!(done.size, 4 << 20);
+        }
+        assert_eq!(device.received().len(), devices.len() - 1);
+    }
+}
+
+/// Devices that lose each other reconnect at once, also while a node shuts down.
+#[test]
+fn stopping_never_blocks_while_others_reconnect() {
+    for round in 0..5 {
+        let mut devices = vec![Device::new(DeviceKind::Pc)];
+        for _ in 0..5 {
+            let new = Device::new(DeviceKind::Phone);
+            for known in &devices {
+                new.node.pair(known.node.show_code(60_000).unwrap().text).unwrap();
+            }
+            devices.push(new);
+        }
+        let (done, stopped) = mpsc::channel();
+        let count = devices.len();
+        for (number, device) in devices.into_iter().enumerate() {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                // Some stop together, others while the rest is already looking for them.
+                std::thread::sleep(Duration::from_millis(number as u64 / 2 * 20));
+                device.node.stop();
+                let _ = done.send(());
+            });
+        }
+        for _ in 0..count {
+            let result = stopped.recv_timeout(Duration::from_secs(10));
+            assert!(result.is_ok(), "a node hangs in round {round}");
+        }
+    }
+}
+
 struct Shared(Mutex<HashMap<String, Vec<u8>>>, TempDir);
 
 impl FileProvider for Shared {
@@ -417,7 +502,7 @@ fn live_streams_are_requested_sent_and_ended() {
     }
 
     // The sender stops.
-    sender.close();
+    sender.stop();
     assert_eq!(stream.next(), None);
     pc.wait("StreamEnded", |e| matches!(e, NodeEvent::StreamEnded { .. }).then_some(()));
     assert_eq!(sender.send(frame(0, true, 1)), SendOutcome::Closed);
@@ -425,7 +510,7 @@ fn live_streams_are_requested_sent_and_ended() {
     // The receiver stops.
     let sender = phone.node.open_stream(pc.id(), StreamKind::Camera, StreamInfo::default()).unwrap();
     let (stream, ..) = wait_stream(&pc);
-    stream.close();
+    stream.stop();
     let started = Instant::now();
     while sender.send(frame(0, true, 1)) != SendOutcome::Closed {
         assert!(started.elapsed() < Duration::from_secs(5), "the sender does not notice");

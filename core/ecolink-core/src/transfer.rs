@@ -25,6 +25,8 @@ const STAGING_FOLDER: &str = ".incoming";
 const STAGING_LIFETIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// `FileAnswer::error` for a file that the receiver no longer wants.
 const REFUSED: &str = "cancelled";
+/// `FileAnswer::error` while the same file is still being received: try again.
+const BUSY: &str = "busy";
 /// QUIC stream error codes. Part of the protocol.
 const CANCELLED: VarInt = VarInt::from_u32(1);
 const PAUSED: VarInt = VarInt::from_u32(2);
@@ -143,6 +145,8 @@ enum Stop {
     /// The connection failed: try again when the device is back.
     Lost,
     Cancelled,
+    /// Cancelled earlier on the other device, which needs no notice.
+    Refused,
     Paused,
     Failed(String),
 }
@@ -191,15 +195,18 @@ struct Reporter<'a> {
     inner: &'a Inner,
     transfer: Transfer,
     last: Option<Instant>,
+    /// The other side has accepted the file at least once and may keep a part.
+    started: bool,
 }
 
 impl<'a> Reporter<'a> {
     fn new(inner: &'a Inner, transfer: Transfer) -> Self {
-        Self { inner, transfer, last: None }
+        Self { inner, transfer, last: None, started: false }
     }
 
     fn state(&mut self, state: TransferState) {
         self.transfer.state = state;
+        self.started |= state == TransferState::Running;
         self.send();
     }
 
@@ -213,7 +220,7 @@ impl<'a> Reporter<'a> {
     fn stopped(&mut self, stop: Stop) {
         match stop {
             Stop::Lost => self.state(TransferState::Waiting),
-            Stop::Cancelled => self.state(TransferState::Cancelled),
+            Stop::Cancelled | Stop::Refused => self.state(TransferState::Cancelled),
             Stop::Paused => self.state(TransferState::Paused),
             Stop::Failed(error) => {
                 self.transfer.error = Some(error);
@@ -310,8 +317,10 @@ async fn send_until_done(
             send_once(&connection, &mut file, offer, current, report).await
         };
         let result = tokio::select! {
-            result = attempt => result,
+            // Nothing may be offered any more once the user has cancelled.
+            biased;
             stop = interrupted(&mut wish) => Err(stop),
+            result = attempt => result,
         };
         match result {
             Ok(()) => return report.state(TransferState::Done),
@@ -328,7 +337,9 @@ async fn send_until_done(
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             Err(stop) => {
-                let forget = matches!(stop, Stop::Cancelled) && report.transfer.transferred > 0;
+                // While running, resetting the stream already tells the receiver.
+                let away = report.started && report.transfer.state != TransferState::Running;
+                let forget = matches!(stop, Stop::Cancelled) && away;
                 report.stopped(stop);
                 if forget {
                     withdraw(inner, device_id, offer).await;
@@ -375,7 +386,10 @@ async fn send_once(
     wire::send_frame(&mut send.0, &header).await?;
     let answer: FileAnswer = wire::receive_frame(&mut receive, wire::MAX_CONTROL_FRAME).await?;
     if !answer.accepted && answer.error == REFUSED {
-        return Err(Stop::Cancelled);
+        return Err(Stop::Refused);
+    }
+    if !answer.accepted && answer.error == BUSY {
+        return Err(Stop::Lost);
     }
     if !answer.accepted {
         return Err(Stop::Failed(answer.error));
@@ -441,7 +455,7 @@ pub(crate) async fn receive_file(
     let Some(mut wish) = inner.transfers.begin(&offer.transfer_id) else { return };
     if inner.transfers.begin(&key).is_none() {
         inner.transfers.end(&offer.transfer_id);
-        let _ = wire::send_frame(&mut send, &refuse("this file is already being received")).await;
+        let _ = wire::send_frame(&mut send, &refuse(BUSY)).await;
         return;
     }
     lock(&inner.transfers.interrupted).remove(&offer.transfer_id);
@@ -480,7 +494,7 @@ pub(crate) async fn receive_file(
         Err(stop) => {
             match &stop {
                 Stop::Lost | Stop::Paused => {}
-                Stop::Cancelled => {
+                Stop::Cancelled | Stop::Refused => {
                     let _ = receive.stop(CANCELLED);
                     let _ = fs::remove_file(&staging).await;
                 }
@@ -489,12 +503,14 @@ pub(crate) async fn receive_file(
                     let _ = wire::send_frame(&mut send, &result).await;
                 }
             }
-            let waits = matches!(stop, Stop::Lost | Stop::Paused);
-            report.stopped(stop);
-            if waits {
+            // First, because the app may cancel as soon as it hears of the stop.
+            if matches!(stop, Stop::Lost | Stop::Paused) {
                 let waiting = (report.transfer.clone(), staging);
                 lock(&inner.transfers.interrupted).insert(offer.transfer_id.clone(), waiting);
             }
+            inner.transfers.end(&key);
+            inner.transfers.end(&offer.transfer_id);
+            report.stopped(stop);
         }
     }
     let _ = send.finish();

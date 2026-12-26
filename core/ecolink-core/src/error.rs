@@ -12,6 +12,8 @@ pub enum CoreError {
     CodeExpired,
     #[error("the other device rejected the pairing code")]
     Rejected,
+    #[error("a group of devices can have only one PC")]
+    SecondPc,
     #[error("the connection was lost during pairing")]
     ConnectionLost,
     #[error("the saved device keys are damaged")]

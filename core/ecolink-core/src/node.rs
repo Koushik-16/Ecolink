@@ -397,10 +397,14 @@ impl Node {
     pub fn stop(&self) {
         let Some(runtime) = lock(&self.runtime).take() else { return };
         *lock(&self.inner.offer) = None;
-        if let Some(mdns) = lock(&self.mdns).take() {
+        // Taken out first: a lock in the condition of `if let` is held through its
+        // body, and reconnecting tasks that wait for it would block the runtime.
+        let mdns = lock(&self.mdns).take();
+        if let Some(mdns) = mdns {
             let _ = mdns.shutdown();
         }
-        if let Some(endpoint) = lock(&self.inner.endpoint).take() {
+        let endpoint = lock(&self.inner.endpoint).take();
+        if let Some(endpoint) = endpoint {
             endpoint.close(CLOSE_SHUTDOWN, b"");
             runtime.block_on(async {
                 let _ = timeout(Duration::from_millis(500), endpoint.wait_idle()).await;
@@ -600,12 +604,11 @@ impl Inner {
             Some(Body::PairRequest(request)) => {
                 features = request.hello.as_ref().map(|h| h.features.clone()).unwrap_or_default();
                 match self.accept_pairing(&connection, key, request) {
-                    Ok(peer) => {
+                    Ok(_) => {
                         let accepted = proto::PairAccepted {
                             hello: Some(self.hello()),
                             kx_public_key: self.identity.kx_public.to_vec(),
                         };
-                        self.save_paired(peer);
                         let sent = respond(&mut send, pair_response::Result::Accepted(accepted)).await;
                         self.spawn_link(id.clone(), None);
                         sent.ok()?;
@@ -666,12 +669,28 @@ impl Inner {
             return Err(reason);
         }
         let address = connection.remote_address().ip();
-        Ok(new_peer(scanner_public, &hello, request.kx_public_key, address))
+        let peer = new_peer(scanner_public, &hello, request.kx_public_key, address);
+        if !self.save_paired(&peer) {
+            self.emit(NodeEvent::CodeClosed);
+            return Err(proto::PairRejection::SecondPc);
+        }
+        Ok(peer)
     }
 
     // ---- Pairing by scanning ---------------------------------------------
 
+    /// The PC is the centre of a group, so there is at most one. Pairing again
+    /// with the same PC is fine.
+    fn may_pair(&self, peers: &HashMap<String, PeerRecord>, id: &str, kind: DeviceKind) -> bool {
+        let other_pc = |p: &PeerRecord| p.kind == DeviceKind::Pc && p.device_id != id;
+        kind != DeviceKind::Pc
+            || (self.device.kind != DeviceKind::Pc && !peers.values().any(other_pc))
+    }
+
     async fn pair(self: Arc<Self>, offer: ScannedOffer) -> Result<PeerRecord, CoreError> {
+        if !self.may_pair(&lock(&self.peers), &device_id(&offer.sign_public), offer.kind) {
+            return Err(CoreError::SecondPc);
+        }
         let connection =
             self.connect_any(&offer.endpoints, offer.sign_public).await.ok_or(CoreError::Unreachable)?;
         let greeting = self.request_pairing(&connection, &offer);
@@ -682,7 +701,11 @@ impl Inner {
                 return Err(failed.map_or(CoreError::ConnectionLost, |r| r.err().unwrap()));
             }
         };
-        self.save_paired(peer.clone());
+        if !self.save_paired(&peer) {
+            // Another pairing was faster. The other device notices it on its next try.
+            connection.close(CLOSE_NOT_PAIRED, b"");
+            return Err(CoreError::SecondPc);
+        }
         self.spawn_link(peer.device_id.clone(), Some(session));
         Ok(peer)
     }
@@ -716,6 +739,7 @@ impl Inner {
                     Ok(proto::PairRejection::Expired | proto::PairRejection::NoOffer) => {
                         CoreError::CodeExpired
                     }
+                    Ok(proto::PairRejection::SecondPc) => CoreError::SecondPc,
                     _ => CoreError::Rejected,
                 });
             }
@@ -767,7 +791,8 @@ impl Inner {
     fn spawn_link(self: &Arc<Self>, id: String, first: Option<Established>) {
         let found = Arc::new(Notify::new());
         let task = self.tasks.spawn(self.clone().keep_linked(id.clone(), first, found.clone()));
-        if let Some(old) = lock(&self.links).insert(id, Link { task: task.abort_handle(), found }) {
+        let old = lock(&self.links).insert(id, Link { task: task.abort_handle(), found });
+        if let Some(old) = old {
             old.task.abort();
         }
     }
@@ -1011,9 +1036,17 @@ impl Inner {
         current
     }
 
-    fn save_paired(&self, peer: PeerRecord) {
-        lock(&self.peers).insert(peer.device_id.clone(), peer.clone());
-        self.emit(NodeEvent::Paired { peer });
+    /// False if this would be a second PC.
+    fn save_paired(&self, peer: &PeerRecord) -> bool {
+        {
+            let mut peers = lock(&self.peers);
+            if !self.may_pair(&peers, &peer.device_id, peer.kind) {
+                return false;
+            }
+            peers.insert(peer.device_id.clone(), peer.clone());
+        }
+        self.emit(NodeEvent::Paired { peer: peer.clone() });
+        true
     }
 
     /// Refreshes what we know about a paired device. False if it is not paired.
@@ -1023,6 +1056,10 @@ impl Inner {
             let Some(peer) = peers.get_mut(id) else { return false };
             let before = peer.clone();
             describe(peer, hello, address);
+            // Otherwise a paired phone could turn itself into a second PC.
+            if (peer.kind == DeviceKind::Pc) != (before.kind == DeviceKind::Pc) {
+                peer.kind = before.kind;
+            }
             (*peer != before).then(|| peer.clone())
         };
         if let Some(peer) = updated {
@@ -1042,7 +1079,8 @@ impl Inner {
             self.emit(NodeEvent::PeerRemoved { device_id: id.to_owned() });
         }
         // Last, because the link task itself may be running this function.
-        if let Some(link) = lock(&self.links).remove(id) {
+        let link = lock(&self.links).remove(id);
+        if let Some(link) = link {
             link.task.abort();
         }
     }
