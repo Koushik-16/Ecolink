@@ -1,0 +1,135 @@
+use prost::Message;
+
+use crate::{CoreError, identity::device_id, proto};
+
+const MAX_TEXT_CHARS: usize = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DeviceKind {
+    Phone,
+    Tablet,
+    Pc,
+}
+
+impl DeviceKind {
+    pub(crate) fn to_proto(self) -> i32 {
+        let kind = match self {
+            Self::Phone => proto::DeviceKind::Phone,
+            Self::Tablet => proto::DeviceKind::Tablet,
+            Self::Pc => proto::DeviceKind::Pc,
+        };
+        kind as i32
+    }
+
+    /// Kinds added by newer versions are shown as a phone.
+    pub(crate) fn from_proto(kind: i32) -> Self {
+        match proto::DeviceKind::try_from(kind) {
+            Ok(proto::DeviceKind::Pc) => Self::Pc,
+            Ok(proto::DeviceKind::Tablet) => Self::Tablet,
+            _ => Self::Phone,
+        }
+    }
+}
+
+/// How this device introduces itself to others.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub kind: DeviceKind,
+    pub model: String,
+    pub app_version: String,
+}
+
+/// A paired device. Contains only public keys, but still describes the user's
+/// devices, so platforms store it encrypted.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PeerRecord {
+    pub device_id: String,
+    pub name: String,
+    pub kind: DeviceKind,
+    pub model: String,
+    pub sign_public_key: Vec<u8>,
+    pub kx_public_key: Vec<u8>,
+    /// `ip:port`, most recently used first.
+    pub endpoints: Vec<String>,
+    pub paired_at_ms: i64,
+}
+
+impl PeerRecord {
+    pub(crate) fn sign_key(&self) -> Result<[u8; 32], CoreError> {
+        self.sign_public_key.as_slice().try_into().map_err(|_| CoreError::InvalidPeers)
+    }
+}
+
+/// Text from another device is shown in the UI: keep it short and printable.
+pub(crate) fn clean_text(text: &str) -> String {
+    let clean: String = text.chars().filter(|c| !c.is_control()).take(MAX_TEXT_CHARS).collect();
+    clean.trim().to_owned()
+}
+
+#[uniffi::export]
+pub fn encode_peers(peers: Vec<PeerRecord>) -> Vec<u8> {
+    let peers = peers
+        .into_iter()
+        .map(|p| proto::StoredPeer {
+            name: p.name,
+            kind: p.kind.to_proto(),
+            model: p.model,
+            sign_public_key: p.sign_public_key,
+            kx_public_key: p.kx_public_key,
+            endpoints: p.endpoints,
+            paired_at_ms: p.paired_at_ms,
+        })
+        .collect();
+    proto::StoredPeers { peers }.encode_to_vec()
+}
+
+#[uniffi::export]
+pub fn decode_peers(bytes: Vec<u8>) -> Result<Vec<PeerRecord>, CoreError> {
+    let stored = proto::StoredPeers::decode(bytes.as_slice()).map_err(|_| CoreError::InvalidPeers)?;
+    stored
+        .peers
+        .into_iter()
+        .map(|p| {
+            let key: [u8; 32] =
+                p.sign_public_key.as_slice().try_into().map_err(|_| CoreError::InvalidPeers)?;
+            Ok(PeerRecord {
+                device_id: device_id(&key),
+                name: p.name,
+                kind: DeviceKind::from_proto(p.kind),
+                model: p.model,
+                sign_public_key: p.sign_public_key,
+                kx_public_key: p.kx_public_key,
+                endpoints: p.endpoints,
+                paired_at_ms: p.paired_at_ms,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peers_survive_storage() {
+        let peer = PeerRecord {
+            device_id: device_id(&[7; 32]),
+            name: "Desk".into(),
+            kind: DeviceKind::Pc,
+            model: "Custom".into(),
+            sign_public_key: vec![7; 32],
+            kx_public_key: vec![8; 32],
+            endpoints: vec!["192.168.1.5:47800".into()],
+            paired_at_ms: 42,
+        };
+        assert_eq!(decode_peers(encode_peers(vec![peer.clone()])).unwrap(), vec![peer]);
+        assert_eq!(decode_peers(vec![0xff, 0xff]), Err(CoreError::InvalidPeers));
+    }
+
+    #[test]
+    fn remote_text_is_cleaned() {
+        assert_eq!(clean_text(" a\n\u{7}b "), "ab");
+        assert_eq!(clean_text(&"x".repeat(500)).len(), 64);
+    }
+}

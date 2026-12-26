@@ -1,0 +1,88 @@
+// EcoLink wire protocol. Receivers ignore unknown fields and unknown messages,
+// so devices on different versions keep working together.
+syntax = "proto3";
+package ecolink.v1;
+
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  DEVICE_KIND_PHONE = 1;
+  DEVICE_KIND_TABLET = 2;
+  DEVICE_KIND_PC = 3;
+}
+
+message Ipv4Endpoint {
+  fixed32 address = 1;
+  uint32 port = 2;
+}
+
+// Contents of the pairing QR code. Contains a secret: never log it.
+message PairingOffer {
+  uint32 version = 1;
+  string device_name = 2;
+  DeviceKind kind = 3;
+  bytes sign_public_key = 4;
+  bytes secret = 5;
+  repeated Ipv4Endpoint endpoints = 6;
+}
+
+// First message on the control stream of every session, sent by both sides.
+// The device id is not sent: it is derived from the key proven in the handshake.
+message Hello {
+  uint32 protocol_version = 1;
+  string device_name = 2;
+  DeviceKind kind = 3;
+  string model = 4;
+  string app_version = 5;
+  // UDP port this device accepts connections on.
+  uint32 listen_port = 6;
+}
+
+// Sent instead of Hello by a device that has just scanned a QR code.
+message PairRequest {
+  Hello hello = 1;
+  bytes kx_public_key = 2;
+  bytes proof = 3;
+}
+
+message PairAccepted {
+  Hello hello = 1;
+  bytes kx_public_key = 2;
+}
+
+enum PairRejection {
+  PAIR_REJECTION_UNSPECIFIED = 0;
+  PAIR_REJECTION_NO_OFFER = 1;
+  PAIR_REJECTION_EXPIRED = 2;
+  PAIR_REJECTION_BAD_PROOF = 3;
+}
+
+message PairResponse {
+  oneof result {
+    PairAccepted accepted = 1;
+    PairRejection rejected = 2;
+  }
+}
+
+message Envelope {
+  oneof body {
+    Hello hello = 1;
+    PairRequest pair_request = 2;
+    PairResponse pair_response = 3;
+    // 4 is taken by DeviceStatus in the EcoLink Windows app.
+  }
+}
+
+// Local storage only, never sent.
+message StoredPeer {
+  string name = 1;
+  DeviceKind kind = 2;
+  string model = 3;
+  bytes sign_public_key = 4;
+  bytes kx_public_key = 5;
+  repeated string endpoints = 6;
+  int64 paired_at_ms = 7;
+}
+
+message StoredPeers {
+  repeated StoredPeer peers = 1;
+}

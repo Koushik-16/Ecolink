@@ -1,0 +1,27 @@
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum CoreError {
+    #[error("this is not an EcoLink pairing code")]
+    InvalidCode,
+    #[error("the pairing code was made by a newer version of EcoLink")]
+    UnsupportedVersion,
+    #[error("this code belongs to this device")]
+    OwnCode,
+    #[error("the other device could not be reached")]
+    Unreachable,
+    #[error("the pairing code has expired or was already used")]
+    CodeExpired,
+    #[error("the other device rejected the pairing code")]
+    Rejected,
+    #[error("the connection was lost during pairing")]
+    ConnectionLost,
+    #[error("the saved device keys are damaged")]
+    InvalidIdentity,
+    #[error("the saved device list is damaged")]
+    InvalidPeers,
+    #[error("no local network connection")]
+    NoNetwork,
+    #[error("the network could not be opened: {reason}")]
+    Network { reason: String },
+    #[error("EcoLink is stopped")]
+    Stopped,
+}

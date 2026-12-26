@@ -1,0 +1,67 @@
+<resources>
+    <string name="app_name">EcoLink</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="link_channel">Device link</string>
+    <string name="link_waiting">Waiting for your devices</string>
+    <plurals name="link_connected">
+        <item quantity="one">%d device connected</item>
+        <item quantity="other">%d devices connected</item>
+    </plurals>
+    <string name="link_stop">Stop</string>
+
+    <string name="setup_title">Set up EcoLink</string>
+    <string name="setup_intro">EcoLink connects this device directly to your PC, phone and tablet. There is no account, and your data never goes through a server.</string>
+    <string name="setup_network_title">Local network</string>
+    <string name="setup_network_text">Needed to find and reach your other devices.</string>
+    <string name="setup_notifications_title">Notifications</string>
+    <string name="setup_notifications_text">Shows when your devices are connected. Optional.</string>
+    <string name="setup_battery_title">Run in the background</string>
+    <string name="setup_battery_text">In the list that opens, choose EcoLink and turn off battery optimisation, so connections survive when the screen is off. Optional.</string>
+    <string name="setup_allow">Allow</string>
+    <string name="setup_allowed">Allowed</string>
+    <string name="setup_open">Open</string>
+    <string name="setup_continue">Continue</string>
+
+    <string name="devices_empty_title">No devices yet</string>
+    <string name="devices_empty_text">Open EcoLink on your PC, choose to pair a device, and scan the QR code it shows. Both devices must be on the same Wi-Fi or on this phone\'s hotspot.</string>
+    <string name="devices_scan">Scan a QR code</string>
+    <string name="devices_show">Show my QR code</string>
+    <string name="devices_connected">Connected</string>
+    <string name="devices_connected_latency">Connected · %d ms</string>
+    <string name="devices_offline">Not connected</string>
+    <string name="devices_failed">EcoLink could not open the network. Close the app and open it again.</string>
+    <string name="devices_unpair">Unpair</string>
+    <string name="devices_unpair_title">Unpair %s?</string>
+    <string name="devices_unpair_text">The two devices stop trusting each other. To connect them again, scan a new QR code.</string>
+    <string name="devices_paired">Paired with %s</string>
+
+    <string name="scan_title">Scan a QR code</string>
+    <string name="scan_hint">Point the camera at the QR code on the other device.</string>
+    <string name="scan_camera_needed">EcoLink needs the camera to scan the QR code.</string>
+    <string name="scan_camera_allow">Allow camera</string>
+    <string name="scan_type">Paste the code instead</string>
+    <string name="scan_paste_label">Pairing code</string>
+    <string name="scan_paste_confirm">Continue</string>
+    <string name="scan_confirm_title">Pair with %s?</string>
+    <string name="scan_confirm_text">Only continue if this is your own device.</string>
+    <string name="scan_confirm">Pair</string>
+    <string name="scan_pairing">Pairing…</string>
+
+    <string name="show_title">My QR code</string>
+    <string name="show_hint">Scan this with EcoLink on your other device. Anyone who scans it can pair with this device, so show it only to your own devices.</string>
+    <string name="show_time_left">Valid for %s</string>
+    <string name="show_expired">This code is no longer valid.</string>
+    <string name="show_new">New code</string>
+    <string name="show_image">Pairing QR code</string>
+
+    <string name="error_invalid">This is not an EcoLink pairing code.</string>
+    <string name="error_version">The other device has a newer version of EcoLink. Update this app first.</string>
+    <string name="error_own">This code belongs to this device. Scan the one on the other device.</string>
+    <string name="error_unreachable">The other device could not be reached. Check that both are on the same Wi-Fi, and that the PC\'s firewall allows EcoLink on private networks.</string>
+    <string name="error_expired">This code has expired or was already used. Show a new one on the other device.</string>
+    <string name="error_rejected">The other device did not accept this code. Show a new one and try again.</string>
+    <string name="error_network">No local network. Connect to Wi-Fi or turn on the hotspot.</string>
+    <string name="error_other">Something went wrong. Try again.</string>
+</resources>

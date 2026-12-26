@@ -1,0 +1,233 @@
+//! Two real nodes talking QUIC over loopback.
+
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use ecolink_core::*;
+
+struct Events(Mutex<mpsc::Sender<NodeEvent>>);
+
+impl NodeListener for Events {
+    fn on_event(&self, event: NodeEvent) {
+        let _ = self.0.lock().unwrap().send(event);
+    }
+}
+
+struct Device {
+    node: Arc<Node>,
+    events: mpsc::Receiver<NodeEvent>,
+}
+
+impl Device {
+    fn start(name: &str, kind: DeviceKind, identity: &[u8], port: u16, peers: Vec<PeerRecord>) -> Self {
+        let (sender, events) = mpsc::channel();
+        let config = NodeConfig {
+            device: DeviceInfo {
+                name: name.into(),
+                kind,
+                model: "Test".into(),
+                app_version: "1".into(),
+            },
+            listen_port: port,
+            bind_address: "127.0.0.1".into(),
+        };
+        let node = Node::start(config, identity.to_vec(), peers, Arc::new(Events(Mutex::new(sender))));
+        let node = node.unwrap();
+        // Falling back to another port would make reconnect tests meaningless.
+        assert!(port == 0 || node.listen_port() == port, "port {port} is still in use");
+        Self { node, events }
+    }
+
+    fn new(name: &str, kind: DeviceKind) -> Self {
+        Self::start(name, kind, &generate_identity(), 0, vec![])
+    }
+
+    fn code(&self) -> String {
+        self.node.show_code(60_000).unwrap().text
+    }
+
+    /// Skips events until one matches.
+    fn wait<T>(&self, what: &str, pick: impl Fn(NodeEvent) -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while let Ok(event) = self.events.recv_timeout(deadline - Instant::now()) {
+            if let Some(found) = pick(event) {
+                return found;
+            }
+        }
+        panic!("no {what} event");
+    }
+
+    fn wait_up(&self) -> String {
+        self.wait("SessionUp", |e| match e {
+            NodeEvent::SessionUp { device_id, .. } => Some(device_id),
+            _ => None,
+        })
+    }
+
+    fn wait_paired(&self) -> PeerRecord {
+        self.wait("Paired", |e| match e {
+            NodeEvent::Paired { peer } => Some(peer),
+            _ => None,
+        })
+    }
+
+    fn wait_removed(&self) -> String {
+        self.wait("PeerRemoved", |e| match e {
+            NodeEvent::PeerRemoved { device_id } => Some(device_id),
+            _ => None,
+        })
+    }
+}
+
+fn port_of(peer: &PeerRecord) -> u16 {
+    peer.endpoints[0].rsplit(':').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn scanning_a_code_pairs_and_connects() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+
+    let pc_seen = phone.node.pair(pc.code()).unwrap();
+    assert_eq!((pc_seen.name.as_str(), pc_seen.kind), ("Desk", DeviceKind::Pc));
+    assert_eq!(pc_seen.device_id, pc.node.device_id());
+
+    let phone_seen = pc.wait_paired();
+    assert_eq!((phone_seen.name.as_str(), phone_seen.kind), ("Pocket", DeviceKind::Phone));
+    assert_eq!(phone_seen.device_id, phone.node.device_id());
+    assert_ne!(phone_seen.kx_public_key, pc_seen.kx_public_key);
+
+    assert_eq!(pc.wait_up(), phone.node.device_id());
+    assert_eq!(phone.wait_up(), pc.node.device_id());
+}
+
+#[test]
+fn a_code_works_only_once() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let code = pc.code();
+    Device::new("First", DeviceKind::Phone).node.pair(code.clone()).unwrap();
+    let second = Device::new("Second", DeviceKind::Phone).node.pair(code);
+    assert_eq!(second, Err(CoreError::CodeExpired));
+}
+
+#[test]
+fn hidden_replaced_and_expired_codes_are_refused() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+
+    let hidden = pc.code();
+    pc.node.hide_code();
+    assert_eq!(phone.node.pair(hidden), Err(CoreError::CodeExpired));
+
+    let replaced = pc.code();
+    let current = pc.code();
+    assert_eq!(phone.node.pair(replaced), Err(CoreError::Rejected));
+
+    let expired = pc.node.show_code(0).unwrap().text;
+    assert_eq!(phone.node.pair(expired), Err(CoreError::CodeExpired));
+    assert_eq!(phone.node.pair(current), Err(CoreError::CodeExpired));
+}
+
+#[test]
+fn own_and_unreachable_codes_are_explained() {
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    assert_eq!(phone.node.pair(phone.code()), Err(CoreError::OwnCode));
+
+    let gone = Device::new("Gone", DeviceKind::Pc);
+    let code = gone.code();
+    gone.node.stop();
+    assert_eq!(phone.node.pair(code), Err(CoreError::Unreachable));
+    assert_eq!(gone.node.pair(phone.code()), Err(CoreError::Stopped));
+}
+
+#[test]
+fn an_impostor_at_the_same_address_is_not_trusted() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    let code = pc.code();
+    let port = port_of(&phone.node.pair(code).unwrap());
+    phone.wait_up();
+    pc.node.stop();
+
+    let impostor = Device::start("Desk", DeviceKind::Pc, &generate_identity(), port, vec![]);
+    phone.wait("SessionDown", |e| matches!(e, NodeEvent::SessionDown { .. }).then_some(()));
+    phone.node.network_changed();
+    // Several reconnect attempts fit in this time; none may succeed.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Ok(event) = phone.events.recv_timeout(deadline - Instant::now()) {
+        assert!(!matches!(event, NodeEvent::SessionUp { .. } | NodeEvent::PeerRemoved { .. }));
+    }
+    drop(impostor);
+}
+
+#[test]
+fn paired_devices_reconnect_after_a_restart() {
+    let (pc_keys, phone_keys) = (generate_identity(), generate_identity());
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, 0, vec![]);
+    let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, vec![]);
+    let pc_record = phone.node.pair(pc.code()).unwrap();
+    let phone_record = pc.wait_paired();
+    phone.wait_up();
+
+    // The PC restarts: the phone finds it again by itself.
+    pc.node.stop();
+    let reason = phone.wait("SessionDown", |e| match e {
+        NodeEvent::SessionDown { reason, .. } => Some(reason),
+        _ => None,
+    });
+    assert_eq!(reason, DisconnectReason::ClosedByPeer);
+    let port = port_of(&pc_record);
+    let pc = Device::start("Desk 2", DeviceKind::Pc, &pc_keys, port, vec![phone_record]);
+    assert_eq!(phone.wait_up(), pc.node.device_id());
+
+    // The phone restarts from its stored device list, which has the new name.
+    phone.node.stop();
+    let stored = decode_peers(encode_peers(vec![pc_record])).unwrap();
+    let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, stored);
+    let updated = phone.wait("PeerUpdated", |e| match e {
+        NodeEvent::PeerUpdated { peer } => Some(peer.name),
+        _ => None,
+    });
+    assert_eq!(updated, "Desk 2");
+    phone.wait_up();
+}
+
+#[test]
+fn equal_devices_reconnect_whichever_side_scanned() {
+    let (a_keys, b_keys) = (generate_identity(), generate_identity());
+    let a = Device::start("A", DeviceKind::Phone, &a_keys, 0, vec![]);
+    let b = Device::start("B", DeviceKind::Tablet, &b_keys, 0, vec![]);
+    let a_record = b.node.pair(a.code()).unwrap();
+    let b_record = a.wait_paired();
+    b.wait_up();
+
+    a.node.stop();
+    let a = Device::start("A", DeviceKind::Phone, &a_keys, port_of(&a_record), vec![b_record]);
+    assert_eq!(a.wait_up(), b.node.device_id());
+    assert_eq!(b.wait_up(), a.node.device_id());
+}
+
+#[test]
+fn unpairing_reaches_the_other_device() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    phone.node.pair(pc.code()).unwrap();
+    pc.wait_up();
+
+    pc.node.unpair(phone.node.device_id());
+    assert_eq!(phone.wait_removed(), pc.node.device_id());
+}
+
+#[test]
+fn unpairing_while_offline_is_noticed_later() {
+    let pc_keys = generate_identity();
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, 0, vec![]);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    let pc_record = phone.node.pair(pc.code()).unwrap();
+    phone.wait_up();
+    pc.node.stop();
+
+    // The PC comes back without the phone in its list.
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, port_of(&pc_record), vec![]);
+    assert_eq!(phone.wait_removed(), pc.node.device_id());
+}

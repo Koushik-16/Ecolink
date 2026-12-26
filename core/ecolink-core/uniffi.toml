@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "com.example.ecolink.core"
+cdylib_name = "ecolink_core"
+generate_immutable_records = true
+android = true

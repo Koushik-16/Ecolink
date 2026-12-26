@@ -1,0 +1,8 @@
+[package]
+name = "ecolink-peer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ecolink-core = { path = "../ecolink-core" }
+qrcode = { version = "0.15", default-features = false }
