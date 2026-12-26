@@ -91,7 +91,6 @@
     <string name="devices_headphones">Headphones: %s</string>
 
     <string name="device_send_files">Send files</string>
-    <string name="device_send_files_text">If the device is away, the files are sent when it comes back.</string>
     <string name="device_send_folder">Send a folder</string>
     <string name="device_send_clipboard">Send clipboard</string>
     <string name="device_files_queued">Sending. See Transfers for the progress.</string>
@@ -159,4 +158,77 @@
     <string name="share_title">Send to</string>
     <string name="share_nobody">No device is connected.</string>
     <string name="share_later">Not connected. Sends later.</string>
+
+    <string name="calls_title">Phone</string>
+    <string name="calls_channel">Calls</string>
+    <string name="calls_remote_channel">Calls on your phone</string>
+    <string name="calls_conference">Conference</string>
+    <string name="calls_unknown">Unknown number</string>
+    <string name="calls_incoming">Incoming call</string>
+    <string name="calls_dialing">Calling…</string>
+    <string name="calls_on_hold">On hold</string>
+    <string name="calls_answer">Answer</string>
+    <string name="calls_reject">Decline</string>
+    <string name="calls_hang_up">End call</string>
+    <string name="calls_hold">Hold</string>
+    <string name="calls_mute">Mute</string>
+    <string name="calls_keypad">Keypad</string>
+    <string name="calls_merge">Merge</string>
+    <string name="calls_swap">Swap</string>
+    <string name="calls_audio">Sound comes from</string>
+    <string name="calls_number">Name or number</string>
+    <string name="calls_call">Call</string>
+    <string name="calls_choose_sim">Call with</string>
+
+    <string name="devices_controls">Controls</string>
+    <string name="device_browse">Browse its files</string>
+    <string name="device_calls">Calls</string>
+    <string name="control_share_screen">Show this screen there</string>
+    <string name="control_share_camera">Use this camera there</string>
+    <string name="control_share_sound">Play this device\'s sound there</string>
+    <string name="control_share_microphone">Speak through its speaker</string>
+    <string name="control_play_sound">Play its sound here</string>
+    <string name="control_listen">Listen to its microphone</string>
+    <string name="control_asked">Asked. It may have to be allowed on the other device.</string>
+    <string name="control_offline">More controls appear when the device is connected.</string>
+    <string name="player_previous">Previous</string>
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_next">Next</string>
+
+    <string name="browse_empty">Nothing is shared here.</string>
+    <string name="browse_failed">Could not load. Tap to try again.</string>
+    <string name="browse_downloading">Downloading. See Transfers for the progress.</string>
+    <string name="browse_download_failed">The file could not be downloaded.</string>
+
+    <string name="streams_channel">Live sharing</string>
+    <string name="streams_request_channel">Sharing requests</string>
+    <string name="streams_tap">Tap to decide</string>
+    <string name="streams_ask_screen">%1$s wants to see this screen</string>
+    <string name="streams_ask_camera">%1$s wants to use this camera</string>
+    <string name="streams_ask_sound">%1$s wants to play this device\'s sound</string>
+    <string name="streams_ask_microphone">%1$s wants to use this microphone</string>
+    <string name="streams_explain">You can stop it at any time from the notification.</string>
+    <string name="streams_decline">Not now</string>
+    <string name="streams_permission">EcoLink needs this permission. You can allow it in the system settings.</string>
+    <string name="streams_screen">Screen</string>
+    <string name="streams_camera">Camera</string>
+    <string name="streams_sound">Sound</string>
+    <string name="streams_microphone">Microphone</string>
+    <string name="streams_sharing_with">%1$s shared with %2$s</string>
+    <string name="streams_playing_from">%1$s from %2$s</string>
+
+    <string name="settings_notifications">Notifications and media</string>
+    <string name="settings_notifications_title">Show notifications on your PC</string>
+    <string name="settings_notifications_text">Also lets your PC show and control what is playing. Android opens a list where you turn on EcoLink.</string>
+    <string name="settings_rule_show">Show</string>
+    <string name="settings_rule_hide">Hide content</string>
+    <string name="settings_rule_block">Block</string>
+    <string name="settings_calls">Calls</string>
+    <string name="settings_calls_title">Calls on your PC and tablet</string>
+    <string name="settings_calls_text">See who is calling, answer, end and start calls.</string>
+    <string name="settings_contacts_title">Contact names</string>
+    <string name="settings_contacts_text">Shows names instead of numbers and lets you search contacts on your PC and tablet.</string>
+    <string name="settings_phone_title">Use EcoLink as phone app</string>
+    <string name="settings_phone_text">Needed to mute, hold, merge and move the sound of calls from another device, and to see recent calls.</string>
 </resources>

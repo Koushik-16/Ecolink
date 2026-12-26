@@ -1,5 +1,7 @@
 package com.example.ecolink.ui.devices
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,7 +22,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -31,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +59,9 @@ import com.example.ecolink.link.LinkStatus
 import com.example.ecolink.link.LinkedDevice
 import com.example.ecolink.link.WakeProgress
 import com.example.ecolink.ui.Page
+import com.example.ecolink.ui.device.DeviceControls
+import com.example.ecolink.ui.device.DevicePages
+import com.example.ecolink.ui.device.deviceViewModel
 import com.example.ecolink.ui.icon
 import com.example.ecolink.ui.theme.EcolinkTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -104,6 +112,7 @@ fun DevicesScreen(
     onShowCode: () -> Unit,
     onOpen: (Page) -> Unit,
     onDevice: (String) -> Unit,
+    pages: DevicePages,
     model: DevicesViewModel = hiltViewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
@@ -114,7 +123,59 @@ fun DevicesScreen(
             messages.showSnackbar(resources.getString(it.text, it.deviceName))
         }
     }
-    DevicesContent(state, messages, onScan, onShowCode, onOpen, onDevice, model::wake)
+    var controlled by rememberSaveable { mutableStateOf<String?>(null) }
+    DevicesContent(
+        state, messages, onScan, onShowCode, onOpen, onDevice, model::wake, onControls = { controlled = it },
+    )
+    val device = state.devices.find { it.peer.deviceId == controlled }
+    if (device != null) {
+        ControlsMenu(device, pages, messages, onDismiss = { controlled = null })
+    }
+}
+
+/** What can be done with one device now. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ControlsMenu(
+    device: LinkedDevice,
+    pages: DevicePages,
+    messages: SnackbarHostState,
+    onDismiss: () -> Unit,
+) {
+    val model = deviceViewModel(device.peer.deviceId)
+    val resources = LocalResources.current
+    LaunchedEffect(model) {
+        model.messages.collect {
+            // The menu would cover the message.
+            onDismiss()
+            messages.showSnackbar(resources.getString(it))
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(
+                device.peer.name,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            DeviceControls(
+                device, model,
+                DevicePages(
+                    onBrowse = {
+                        onDismiss()
+                        pages.onBrowse(it)
+                    },
+                    onCalls = {
+                        onDismiss()
+                        pages.onCalls(it)
+                    },
+                ),
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -127,6 +188,7 @@ private fun DevicesContent(
     onOpen: (Page) -> Unit,
     onDevice: (String) -> Unit,
     onWake: (PeerRecord) -> Unit,
+    onControls: (String) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -157,6 +219,7 @@ private fun DevicesContent(
                 DeviceCard(
                     device,
                     onWake = { onWake(device.peer) },
+                    onControls = { onControls(device.peer.deviceId) },
                     onClick = { onDevice(device.peer.deviceId) },
                 )
             }
@@ -248,7 +311,12 @@ private fun MoreMenu(onOpen: (Page) -> Unit) {
 }
 
 @Composable
-private fun DeviceCard(device: LinkedDevice, onWake: () -> Unit, onClick: () -> Unit) {
+private fun DeviceCard(
+    device: LinkedDevice,
+    onWake: () -> Unit,
+    onControls: () -> Unit,
+    onClick: () -> Unit,
+) {
     Card(onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp),
@@ -266,6 +334,10 @@ private fun DeviceCard(device: LinkedDevice, onWake: () -> Unit, onClick: () -> 
             horizontalArrangement = Arrangement.End,
         ) {
             TextButton(onClick = onWake) { Text(stringResource(R.string.devices_wake)) }
+            TextButton(onClick = onControls) {
+                Icon(painterResource(R.drawable.ic_controls), null, Modifier.padding(end = 8.dp))
+                Text(stringResource(R.string.devices_controls))
+            }
         }
     }
 }
@@ -290,6 +362,7 @@ private fun DevicesPreview() {
             onOpen = {},
             onDevice = {},
             onWake = {},
+            onControls = {},
         )
     }
 }

@@ -269,7 +269,14 @@ class LinkManager @Inject constructor(
         false
     }
 
-    private fun abilities() = features.get().flatMap { it.abilities }.distinct().sorted()
+    fun isPc(deviceId: String): Boolean =
+        state.value.devices.any { it.peer.deviceId == deviceId && it.peer.kind == DeviceKind.PC }
+
+    fun connectedPcs(): List<String> =
+        state.value.devices.filter { it.isConnected && it.peer.kind == DeviceKind.PC }.map { it.peer.deviceId }
+
+    /** What this device can do now. */
+    fun abilities() = features.get().flatMap { it.abilities }.distinct().sorted()
 
     /** Tells other devices what this one can do now, after the user allowed or forbade something. */
     fun refreshAbilities() = ownStatus.refresh()
@@ -287,14 +294,17 @@ class LinkManager @Inject constructor(
         action(running)
     }
 
-    private fun describeThisDevice() = DeviceInfo(
-        name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
-            ?: Build.MODEL,
-        kind = if (context.resources.configuration.smallestScreenWidthDp >= TABLET_WIDTH_DP) {
+    val ownKind: DeviceKind
+        get() = if (context.resources.configuration.smallestScreenWidthDp >= TABLET_WIDTH_DP) {
             DeviceKind.TABLET
         } else {
             DeviceKind.PHONE
-        },
+        }
+
+    private fun describeThisDevice() = DeviceInfo(
+        name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+            ?: Build.MODEL,
+        kind = ownKind,
         model = "${Build.MANUFACTURER} ${Build.MODEL}",
         appVersion = BuildConfig.VERSION_NAME,
     )
