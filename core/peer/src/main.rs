@@ -1,4 +1,4 @@
-//! PC test peer: stands in for the EcoLink Windows app until it exists.
+//! Test peer: stands in for a PC, phone or tablet when developing the other side.
 //! Development tool only: unlike the real apps it stores its keys unencrypted.
 
 use std::error::Error;
@@ -10,7 +10,7 @@ use std::{env, fs, io};
 use ecolink_core::*;
 use qrcode::{QrCode, render::unicode::Dense1x2};
 
-const USAGE: &str = "EcoLink PC test peer
+const USAGE: &str = "EcoLink test peer
 
   ecolink-peer pair          show a QR code, pair one device and stay connected
   ecolink-peer run           stay connected to paired devices
@@ -18,7 +18,11 @@ const USAGE: &str = "EcoLink PC test peer
   ecolink-peer list          show paired devices
   ecolink-peer unpair <id>   forget a device (start of its id is enough)
 
-Set ECOLINK_PEER_DIR to use another data folder.";
+Options, before the command:
+  --name NAME                device name (default: name of this PC)
+  --phone, --tablet          act as a phone or tablet instead of a PC
+  --battery N                battery percentage to report (default: no battery)
+  --data DIR                 data folder, one per simulated device";
 
 const CODE_VALID_MS: u64 = 5 * 60 * 1000;
 
@@ -30,11 +34,18 @@ impl NodeListener for Events {
     }
 }
 
-struct Store(PathBuf);
+struct Options {
+    name: String,
+    kind: DeviceKind,
+    battery: Option<u8>,
+    data: Option<String>,
+}
 
-impl Store {
-    fn open() -> io::Result<Self> {
-        let dir = match env::var_os("ECOLINK_PEER_DIR") {
+struct Files(PathBuf);
+
+impl Files {
+    fn open(data: Option<String>) -> io::Result<Self> {
+        let dir = match data {
             Some(dir) => PathBuf::from(dir),
             None => {
                 let base = env::var_os("LOCALAPPDATA").or_else(|| env::var_os("HOME"));
@@ -70,10 +81,27 @@ impl Store {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let store = Store::open()?;
+    let mut options = Options {
+        name: env::var("COMPUTERNAME").unwrap_or_else(|_| "EcoLink test peer".into()),
+        kind: DeviceKind::Pc,
+        battery: None,
+        data: None,
+    };
+    let mut command = Vec::new();
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--name" => options.name = args.next().ok_or(USAGE)?,
+            "--phone" => options.kind = DeviceKind::Phone,
+            "--tablet" => options.kind = DeviceKind::Tablet,
+            "--battery" => options.battery = Some(args.next().ok_or(USAGE)?.parse()?),
+            "--data" => options.data = Some(args.next().ok_or(USAGE)?),
+            _ => command.push(arg),
+        }
+    }
+    let store = Files::open(options.data.take())?;
     let mut peers = store.peers()?;
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+    match command.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["list"] => {
             for p in &peers {
                 println!("{}  {} ({:?}, {})  {}", p.device_id, p.name, p.kind, p.model, p.endpoints.join(", "));
@@ -86,14 +114,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("Done. The other device notices the next time it connects.");
             Ok(())
         }
-        ["pair"] => run(&store, peers, |node| {
+        ["pair"] => run(&store, options, peers, |node| {
             let code = node.show_code(CODE_VALID_MS)?;
             let image = QrCode::new(&code.text).map_err(|e| e.to_string())?.render::<Dense1x2>().quiet_zone(true).build();
             println!("{image}\n\nScan this with EcoLink on your phone (valid for 5 minutes), or paste:\n{}\n", code.text);
             Ok(())
         }),
-        ["run"] => run(&store, peers, |_| Ok(())),
-        ["join", code] => run(&store, peers, |node| {
+        ["run"] => run(&store, options, peers, |_| Ok(())),
+        ["join", code] => run(&store, options, peers, |node| {
             node.pair(code.to_owned())?;
             Ok(())
         }),
@@ -105,22 +133,25 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn run(
-    store: &Store,
+    store: &Files,
+    options: Options,
     mut peers: Vec<PeerRecord>,
     begin: impl FnOnce(&Node) -> Result<(), Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
     let (sender, events) = mpsc::channel();
     let config = NodeConfig {
         device: DeviceInfo {
-            name: env::var("COMPUTERNAME").unwrap_or_else(|_| "EcoLink test PC".into()),
-            kind: DeviceKind::Pc,
+            name: options.name,
+            kind: options.kind,
             model: "Test peer".into(),
             app_version: env!("CARGO_PKG_VERSION").into(),
         },
         listen_port: 47800,
         bind_address: "0.0.0.0".into(),
+        discovery: true,
     };
     let node = Node::start(config, store.identity()?, peers.clone(), Arc::new(Events(Mutex::new(sender))))?;
+    node.set_status(DeviceStatus { battery_percent: options.battery, charging: false });
     begin(&node)?;
     println!("Running. Press Ctrl+C to stop.");
 
@@ -141,6 +172,11 @@ fn run(
             NodeEvent::CodeClosed => println!("Too many wrong attempts. Run `pair` again for a new code."),
             NodeEvent::SessionUp { device_id, address } => println!("Connected {} at {address}", name(&device_id)),
             NodeEvent::SessionDown { device_id, reason } => println!("Offline   {} ({reason:?})", name(&device_id)),
+            NodeEvent::Status { device_id, status } => {
+                let battery = status.battery_percent.map_or("no battery".into(), |p| format!("battery {p}%"));
+                let charging = if status.charging { ", charging" } else { "" };
+                println!("          {} {battery}{charging}", name(&device_id));
+            }
             NodeEvent::Latency { device_id, rtt_ms } => println!("          {} {rtt_ms} ms", name(&device_id)),
         }
     }

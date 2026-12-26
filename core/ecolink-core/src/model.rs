@@ -40,6 +40,13 @@ pub struct DeviceInfo {
     pub app_version: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct DeviceStatus {
+    /// `None` when the device has no battery.
+    pub battery_percent: Option<u8>,
+    pub charging: bool,
+}
+
 /// A paired device. Contains only public keys, but still describes the user's
 /// devices, so platforms store it encrypted.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

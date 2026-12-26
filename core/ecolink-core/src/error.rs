@@ -18,6 +18,10 @@ pub enum CoreError {
     InvalidIdentity,
     #[error("the saved device list is damaged")]
     InvalidPeers,
+    #[error("the database key does not fit this database")]
+    WrongDatabaseKey,
+    #[error("the database could not be used: {reason}")]
+    Database { reason: String },
     #[error("no local network connection")]
     NoNetwork,
     #[error("the network could not be opened: {reason}")]

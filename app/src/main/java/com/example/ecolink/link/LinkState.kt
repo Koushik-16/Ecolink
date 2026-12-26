@@ -1,5 +1,6 @@
 package com.example.ecolink.link
 
+import com.example.ecolink.core.DeviceStatus
 import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.core.PeerRecord
 
@@ -8,6 +9,7 @@ data class LinkedDevice(
     val peer: PeerRecord,
     val address: String? = null,
     val latencyMs: Int? = null,
+    val status: DeviceStatus? = null,
 ) {
     val isConnected: Boolean get() = address != null
 }
@@ -20,15 +22,20 @@ data class LinkState(
 ) {
     val connectedCount: Int get() = devices.count { it.isConnected }
 
+    /** True while some paired device still has to be found. */
+    val isSearching: Boolean get() = status == LinkStatus.Running && connectedCount < devices.size
+
     fun after(event: NodeEvent): LinkState = when (event) {
         is NodeEvent.Paired -> withPeer(event.peer)
         is NodeEvent.PeerUpdated -> withPeer(event.peer)
         is NodeEvent.PeerRemoved ->
             copy(devices = devices.filterNot { it.peer.deviceId == event.deviceId })
         is NodeEvent.SessionUp ->
-            update(event.deviceId) { it.copy(address = event.address, latencyMs = null) }
-        is NodeEvent.SessionDown ->
-            update(event.deviceId) { it.copy(address = null, latencyMs = null) }
+            update(event.deviceId) { LinkedDevice(it.peer, event.address) }
+        is NodeEvent.SessionDown -> update(event.deviceId) { LinkedDevice(it.peer) }
+        is NodeEvent.Status -> update(event.deviceId) {
+            if (it.isConnected) it.copy(status = event.status) else it
+        }
         is NodeEvent.Latency -> update(event.deviceId) {
             // A late measurement must not bring a closed connection back.
             if (it.isConnected) it.copy(latencyMs = event.rttMs.toInt()) else it

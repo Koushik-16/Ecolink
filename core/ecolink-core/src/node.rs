@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use quinn::{Connection, ConnectionError, Endpoint, EndpointConfig, Incoming, RecvStream, SendStream, VarInt};
 use tokio::runtime::{Handle, Runtime};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -15,7 +15,9 @@ use crate::identity::{Identity, device_id};
 use crate::model::clean_text;
 use crate::pairing::{ActiveOffer, OfferCheck, ProofBinding, ScannedOffer, make_proof};
 use crate::proto::{self, envelope::Body, pair_response};
-use crate::{CoreError, DeviceInfo, DeviceKind, PairingCode, PeerRecord, net, tls, wire};
+use crate::{
+    CoreError, DeviceInfo, DeviceKind, DeviceStatus, PairingCode, PeerRecord, discovery, net, tls, wire,
+};
 
 const PROTOCOL_VERSION: u32 = 1;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
@@ -42,6 +44,8 @@ pub struct NodeConfig {
     pub listen_port: u16,
     /// `0.0.0.0` for every network, or one local address.
     pub bind_address: String,
+    /// Announce this device and look for paired ones with mDNS and UDP broadcasts.
+    pub discovery: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -65,6 +69,7 @@ pub enum NodeEvent {
     SessionUp { device_id: String, address: String },
     SessionDown { device_id: String, reason: DisconnectReason },
     Latency { device_id: String, rtt_ms: u32 },
+    Status { device_id: String, status: DeviceStatus },
 }
 
 /// Receives events on a background thread. Must return quickly and must not
@@ -78,6 +83,7 @@ pub trait NodeListener: Send + Sync {
 pub struct Node {
     inner: Arc<Inner>,
     runtime: Mutex<Option<Runtime>>,
+    mdns: Mutex<Option<mdns_sd::ServiceDaemon>>,
 }
 
 #[uniffi::export]
@@ -131,21 +137,36 @@ impl Node {
             offer: Mutex::default(),
             session_change: watch::Sender::new(()),
             network_change: watch::Sender::new(()),
+            status: watch::Sender::default(),
         });
         runtime.spawn(inner.clone().accept_loop());
         let ids: Vec<String> = lock(&inner.peers).keys().cloned().collect();
         for id in ids {
             inner.spawn_link(id, None);
         }
-        Ok(Arc::new(Self { inner, runtime: Mutex::new(Some(runtime)) }))
+        let mdns = config.discovery.then(|| {
+            let _context = runtime.enter();
+            discovery::start(&inner)
+        });
+        Ok(Arc::new(Self {
+            inner,
+            runtime: Mutex::new(Some(runtime)),
+            mdns: Mutex::new(mdns.flatten()),
+        }))
     }
 
     pub fn device_id(&self) -> String {
         self.inner.id.clone()
     }
 
+    /// The UDP port this device accepts connections on.
     pub fn listen_port(&self) -> u16 {
         self.inner.port
+    }
+
+    /// Shares the battery state with connected devices.
+    pub fn set_status(&self, status: DeviceStatus) {
+        self.inner.status.send_if_modified(|s| std::mem::replace(s, status) != status);
     }
 
     /// Creates a fresh single-use pairing code and cancels the previous one.
@@ -202,6 +223,9 @@ impl Node {
     pub fn stop(&self) {
         let Some(runtime) = lock(&self.runtime).take() else { return };
         *lock(&self.inner.offer) = None;
+        if let Some(mdns) = lock(&self.mdns).take() {
+            let _ = mdns.shutdown();
+        }
         if let Some(endpoint) = lock(&self.inner.endpoint).take() {
             endpoint.close(CLOSE_SHUTDOWN, b"");
             runtime.block_on(async {
@@ -221,31 +245,39 @@ impl Drop for Node {
     }
 }
 
-struct Inner {
-    id: String,
-    identity: Identity,
+pub(crate) struct Inner {
+    pub(crate) id: String,
+    pub(crate) identity: Identity,
     device: DeviceInfo,
     bind_address: Ipv4Addr,
-    port: u16,
+    pub(crate) port: u16,
     /// Taken when the node stops.
     endpoint: Mutex<Option<Endpoint>>,
     listener: Arc<dyn NodeListener>,
-    tasks: Handle,
+    pub(crate) tasks: Handle,
     // Lock order: peers, then sessions, then links. Events are sent unlocked.
     peers: Mutex<HashMap<String, PeerRecord>>,
     sessions: Mutex<HashMap<String, Connection>>,
-    links: Mutex<HashMap<String, AbortHandle>>,
+    links: Mutex<HashMap<String, Link>>,
     offer: Mutex<Option<ActiveOffer>>,
     session_change: watch::Sender<()>,
     network_change: watch::Sender<()>,
+    status: watch::Sender<DeviceStatus>,
+}
+
+/// The task that keeps one device connected.
+struct Link {
+    task: AbortHandle,
+    /// Discovery has seen the device: try again now.
+    found: Arc<Notify>,
 }
 
 /// An authenticated connection to a paired device.
 struct Established {
     device_id: String,
     connection: Connection,
-    // Held open for the whole session: closing it ends the session.
-    _send: SendStream,
+    // Closing it ends the session.
+    send: SendStream,
     receive: RecvStream,
 }
 
@@ -340,7 +372,7 @@ impl Inner {
                 return None;
             }
         }
-        Some(Established { device_id: id, connection, _send: send, receive })
+        Some(Established { device_id: id, connection, send, receive })
     }
 
     fn accept_pairing(
@@ -445,7 +477,7 @@ impl Inner {
         let session = Established {
             device_id: peer.device_id.clone(),
             connection: connection.clone(),
-            _send: send,
+            send,
             receive,
         };
         Ok((peer, session))
@@ -480,13 +512,14 @@ impl Inner {
 
     /// Replaces the task that keeps the link to one device alive.
     fn spawn_link(self: &Arc<Self>, id: String, first: Option<Established>) {
-        let task = self.tasks.spawn(self.clone().keep_linked(id.clone(), first));
-        if let Some(old) = lock(&self.links).insert(id, task.abort_handle()) {
-            old.abort();
+        let found = Arc::new(Notify::new());
+        let task = self.tasks.spawn(self.clone().keep_linked(id.clone(), first, found.clone()));
+        if let Some(old) = lock(&self.links).insert(id, Link { task: task.abort_handle(), found }) {
+            old.task.abort();
         }
     }
 
-    async fn keep_linked(self: Arc<Self>, id: String, first: Option<Established>) {
+    async fn keep_linked(self: Arc<Self>, id: String, first: Option<Established>, found: Arc<Notify>) {
         if let Some(session) = first {
             self.run_session(session).await;
         }
@@ -520,6 +553,7 @@ impl Inner {
             tokio::select! {
                 () = sleep(backoff) => backoff = (backoff * 2).min(MAX_BACKOFF),
                 _ = network_change.changed() => backoff = MIN_BACKOFF,
+                () = found.notified() => backoff = MIN_BACKOFF,
             }
         }
     }
@@ -542,11 +576,11 @@ impl Inner {
             return Err(if refused { DialError::NotPaired } else { DialError::Failed });
         };
         self.update_peer(&peer.device_id, &hello, connection.remote_address().ip());
-        Ok(Established { device_id: peer.device_id.clone(), connection, _send: send, receive })
+        Ok(Established { device_id: peer.device_id.clone(), connection, send, receive })
     }
 
     async fn run_session(self: &Arc<Self>, session: Established) {
-        let Established { device_id: id, connection, _send, mut receive } = session;
+        let Established { device_id: id, connection, mut send, mut receive } = session;
         if !self.register(&id, &connection) {
             connection.close(CLOSE_NOT_PAIRED, b"");
             return;
@@ -556,14 +590,31 @@ impl Inner {
             address: connection.remote_address().to_string(),
         });
 
-        // No control messages are defined after Hello yet; newer versions may
-        // send some, so they are read and ignored.
-        let ended = async { while wire::receive(&mut receive).await.is_ok() {} };
+        // Messages from newer versions are read and ignored.
+        let ended = async {
+            while let Ok(message) = wire::receive(&mut receive).await {
+                if let Some(Body::Status(status)) = message {
+                    let battery_percent = status.battery_percent.map(|p| p.min(100) as u8);
+                    let status = DeviceStatus { battery_percent, charging: status.charging };
+                    self.emit(NodeEvent::Status { device_id: id.clone(), status });
+                }
+            }
+        };
         tokio::pin!(ended);
         let mut latency = tokio::time::interval(LATENCY_INTERVAL);
+        let mut status = self.status.subscribe();
+        status.mark_changed();
         loop {
             tokio::select! {
                 () = &mut ended => break,
+                Ok(()) = status.changed() => {
+                    let DeviceStatus { battery_percent, charging } = *status.borrow_and_update();
+                    let battery_percent = battery_percent.map(Into::into);
+                    let message = Body::Status(proto::DeviceStatus { battery_percent, charging });
+                    if wire::send(&mut send, message).await.is_err() {
+                        break;
+                    }
+                }
                 _ = latency.tick() => self.emit(NodeEvent::Latency {
                     device_id: id.clone(),
                     rtt_ms: connection.rtt().as_millis().try_into().unwrap_or(u32::MAX),
@@ -581,11 +632,33 @@ impl Inner {
         };
         connection.close(CLOSE_PROTOCOL, b"");
         if self.unregister(&id, &connection) {
-            self.emit(NodeEvent::SessionDown { device_id: id, reason });
+            self.emit(NodeEvent::SessionDown { device_id: id.clone(), reason });
         }
     }
 
     // ---- Registry ----------------------------------------------------------
+
+    pub(crate) fn key_of(&self, id: &str) -> Option<[u8; 32]> {
+        lock(&self.peers).get(id)?.sign_key().ok()
+    }
+
+    /// Discovery saw a device at `address`. Only a hint: connecting checks its key.
+    pub(crate) fn peer_found(&self, id: &str, address: SocketAddr) {
+        let updated = {
+            let mut peers = lock(&self.peers);
+            let Some(peer) = peers.get_mut(id) else { return };
+            if lock(&self.sessions).contains_key(id) {
+                return;
+            }
+            add_endpoint(peer, address).then(|| peer.clone())
+        };
+        if let Some(peer) = updated {
+            self.emit(NodeEvent::PeerUpdated { peer });
+        }
+        if let Some(link) = lock(&self.links).get(id) {
+            link.found.notify_one();
+        }
+    }
 
     /// Makes this the only session of a device. Fails if it was just unpaired.
     fn register(&self, id: &str, connection: &Connection) -> bool {
@@ -650,7 +723,7 @@ impl Inner {
         }
         // Last, because the link task itself may be running this function.
         if let Some(link) = lock(&self.links).remove(id) {
-            link.abort();
+            link.task.abort();
         }
     }
 }
@@ -701,9 +774,18 @@ fn describe(peer: &mut PeerRecord, hello: &proto::Hello, address: IpAddr) {
     peer.kind = DeviceKind::from_proto(hello.kind);
     peer.model = clean_text(&hello.model);
     if let Some(port) = u16::try_from(hello.listen_port).ok().filter(|p| *p != 0) {
-        let endpoint = SocketAddr::new(address, port).to_string();
-        peer.endpoints.retain(|e| *e != endpoint);
-        peer.endpoints.insert(0, endpoint);
-        peer.endpoints.truncate(MAX_ENDPOINTS);
+        add_endpoint(peer, SocketAddr::new(address, port));
     }
+}
+
+/// Puts an address first. Returns false if it already was.
+fn add_endpoint(peer: &mut PeerRecord, address: SocketAddr) -> bool {
+    let endpoint = address.to_string();
+    if peer.endpoints.first() == Some(&endpoint) {
+        return false;
+    }
+    peer.endpoints.retain(|e| *e != endpoint);
+    peer.endpoints.insert(0, endpoint);
+    peer.endpoints.truncate(MAX_ENDPOINTS);
+    true
 }

@@ -9,7 +9,7 @@ No account and no server: devices trust each other after scanning a QR code once
 | `rustcore/` | Gradle module that builds the Rust core and its Kotlin bindings |
 | `core/ecolink-core/` | Shared Rust core: identity, pairing, encrypted QUIC sessions, reconnecting |
 | `core/proto/` | Wire protocol |
-| `core/peer/` | PC test peer, stands in for the Windows app during development |
+| `core/peer/` | Test peer, stands in for a PC, phone or tablet during development |
 
 ## Build
 
@@ -17,7 +17,12 @@ Needs Android Studio, NDK 29.0.14206865, rustup with the `aarch64-linux-android`
 `cargo install cargo-ndk`. Open the folder in Android Studio and run `app`. Gradle builds the Rust part.
 From a terminal, use JDK 21 or 25: `./gradlew :app:assemblePlayDebug`.
 
-Tests: `cargo test` in `core/`, and `./gradlew :app:testPlayDebugUnitTest`.
+The Windows app (`Downloads\Ecolink`) builds this same core by path. It uses the `store` feature, an
+SQLCipher database, which needs `OPENSSL_SRC_PERL` to point to a native Windows Perl. Android does not use
+it yet. After changing the core, run the tests of both apps, and never change protocol field numbers, close
+codes, the `ecolink:` prefix or the hash and exporter labels without updating both.
+
+Tests: `cargo test` in `core/` (add `--features store` for the database), and `./gradlew :app:testPlayDebugUnitTest`.
 
 ## Try pairing with the PC
 
@@ -26,6 +31,11 @@ Tests: `cargo test` in `core/`, and `./gradlew :app:testPlayDebugUnitTest`.
 
 Scan the code with the app. Phone and PC must be on the same network, and Windows Firewall must allow
 `ecolink-peer` on it.
+
+## Finding devices again
+
+Paired devices are found with mDNS (`_ecolink._udp`) and signed broadcasts on UDP 47801, so a changed address
+does not matter. Mobile devices call the PC on UDP 47800, or on another port if that one is taken.
 
 ## How pairing works
 

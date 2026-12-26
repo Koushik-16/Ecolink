@@ -7,7 +7,13 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+# Must match the uniffi-bindgen-cs version used by the Windows app.
 uniffi = "=0.32.2"
+
+# Compiles crypto and SQLCipher with optimisation even in debug builds.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
 
 [profile.release]
 lto = "thin"

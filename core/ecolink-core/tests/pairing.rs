@@ -30,6 +30,7 @@ impl Device {
             },
             listen_port: port,
             bind_address: "127.0.0.1".into(),
+            discovery: false,
         };
         let node = Node::start(config, identity.to_vec(), peers, Arc::new(Events(Mutex::new(sender))));
         let node = node.unwrap();
@@ -205,6 +206,24 @@ fn equal_devices_reconnect_whichever_side_scanned() {
     let a = Device::start("A", DeviceKind::Phone, &a_keys, port_of(&a_record), vec![b_record]);
     assert_eq!(a.wait_up(), b.node.device_id());
     assert_eq!(b.wait_up(), a.node.device_id());
+}
+
+#[test]
+fn battery_status_is_shared() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    let wait_for = |wanted: DeviceStatus| {
+        pc.wait("Status", |e| {
+            matches!(e, NodeEvent::Status { status, .. } if status == wanted).then_some(())
+        });
+    };
+    let before = DeviceStatus { battery_percent: Some(42), charging: true };
+    phone.node.set_status(before);
+    phone.node.pair(pc.code()).unwrap();
+    wait_for(before);
+    let after = DeviceStatus { battery_percent: Some(41), charging: false };
+    phone.node.set_status(after);
+    wait_for(after);
 }
 
 #[test]

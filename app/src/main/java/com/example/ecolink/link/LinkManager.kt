@@ -1,11 +1,16 @@
 package com.example.ecolink.link
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -13,6 +18,7 @@ import com.example.ecolink.BuildConfig
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.DeviceInfo
 import com.example.ecolink.core.DeviceKind
+import com.example.ecolink.core.DeviceStatus
 import com.example.ecolink.core.Node
 import com.example.ecolink.core.NodeConfig
 import com.example.ecolink.core.NodeEvent
@@ -32,7 +38,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -77,9 +85,26 @@ class LinkManager @Inject constructor(
         }
     }
 
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            node?.setStatus(readBattery(intent))
+        }
+    }
+
+    // Wi-Fi drops discovery packets without this lock. It costs battery, so it is
+    // held only while a paired device is missing.
+    private val multicastLock = context.getSystemService(WifiManager::class.java)
+        .createMulticastLock("EcoLink discovery")
+        .apply { setReferenceCounted(false) }
+
     init {
         // One consumer keeps events in order and off the core's own threads.
         scope.launch { for (event in events) handle(event) }
+        scope.launch {
+            state.map { it.isSearching }.distinctUntilChanged().collect { searching ->
+                if (searching) multicastLock.acquire() else multicastLock.release()
+            }
+        }
     }
 
     fun start() {
@@ -102,6 +127,7 @@ class LinkManager @Inject constructor(
                 val stopping = node ?: return@withLock
                 node = null
                 connectivity.unregisterNetworkCallback(networkCallback)
+                context.unregisterReceiver(batteryReceiver)
                 // Not closed: another thread may still hold it, and calls on a
                 // stopped node are harmless. The garbage collector frees it.
                 stopping.stop()
@@ -129,6 +155,7 @@ class LinkManager @Inject constructor(
             device = describeThisDevice(),
             listenPort = PORT,
             bindAddress = "0.0.0.0",
+            discovery = true,
         )
         // Set before starting, because the first events can arrive immediately.
         _state.value = LinkState(LinkStatus.Running, saved.peers.map { LinkedDevice(it) })
@@ -144,6 +171,10 @@ class LinkManager @Inject constructor(
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .build()
         connectivity.registerNetworkCallback(localNetworks, networkCallback)
+        // Android repeats the latest battery state right after registering.
+        context.registerReceiver(
+            batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     private fun handle(event: NodeEvent) {
@@ -171,6 +202,14 @@ class LinkManager @Inject constructor(
         state.first { it.status != LinkStatus.Stopped }
         val running = lifecycle.withLock { node } ?: throw CoreException.Stopped()
         action(running)
+    }
+
+    private fun readBattery(intent: Intent): DeviceStatus {
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val percent = if (level >= 0 && scale > 0) (level * 100 / scale).toUByte() else null
+        val charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+        return DeviceStatus(percent, charging)
     }
 
     private fun describeThisDevice() = DeviceInfo(

@@ -68,11 +68,29 @@ message Envelope {
     Hello hello = 1;
     PairRequest pair_request = 2;
     PairResponse pair_response = 3;
-    // 4 is taken by DeviceStatus in the EcoLink Windows app.
+    DeviceStatus status = 4;
   }
 }
 
-// Local storage only, never sent.
+// Sent when a session starts and whenever something changes.
+message DeviceStatus {
+  // Missing when the device has no battery.
+  optional uint32 battery_percent = 1;
+  bool charging = 2;
+}
+
+// Broadcast on UDP port 47801, for networks that block mDNS.
+message SignedBeacon {
+  bytes beacon = 1;     // a serialized Beacon
+  bytes signature = 2;  // Ed25519 over "EcoLink v1 beacon" followed by `beacon`
+}
+
+message Beacon {
+  string device_id = 1;
+  uint32 port = 2;
+}
+
+// Local storage only, never sent. Used by platforms without the Store object.
 message StoredPeer {
   string name = 1;
   DeviceKind kind = 2;

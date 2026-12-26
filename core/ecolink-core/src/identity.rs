@@ -1,4 +1,4 @@
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
@@ -41,6 +41,19 @@ impl Identity {
         der.extend_from_slice(self.sign_seed.as_ref());
         der
     }
+
+    pub fn sign(&self, message: &[u8]) -> Vec<u8> {
+        SigningKey::from_bytes(&self.sign_seed).sign(message).to_bytes().to_vec()
+    }
+}
+
+pub(crate) fn verify(sign_public: &[u8; 32], message: &[u8], signature: &[u8]) -> bool {
+    let (Ok(key), Ok(signature)) =
+        (VerifyingKey::from_bytes(sign_public), Signature::from_slice(signature))
+    else {
+        return false;
+    };
+    key.verify_strict(message, &signature).is_ok()
 }
 
 /// Creates the secret keys of a new device. The caller must store the result

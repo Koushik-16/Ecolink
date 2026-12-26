@@ -194,6 +194,12 @@ private fun DeviceCard(device: LinkedDevice, onUnpair: () -> Unit) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
+                val battery = device.status?.batteryPercent?.toInt()
+                if (battery != null) {
+                    val text =
+                        if (device.status.charging) R.string.devices_charging else R.string.devices_battery
+                    Text(stringResource(text, battery), style = MaterialTheme.typography.bodyMedium)
+                }
             }
             TextButton(onClick = onUnpair) { Text(stringResource(R.string.devices_unpair)) }
         }

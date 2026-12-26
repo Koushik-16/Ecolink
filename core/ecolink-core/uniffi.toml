@@ -3,3 +3,7 @@ package_name = "com.example.ecolink.core"
 cdylib_name = "ecolink_core"
 generate_immutable_records = true
 android = true
+
+[bindings.csharp]
+namespace = "EcoLink.Core"
+access_modifier = "public"

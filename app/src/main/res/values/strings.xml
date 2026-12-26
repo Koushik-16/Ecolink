@@ -30,6 +30,8 @@
     <string name="devices_show">Show my QR code</string>
     <string name="devices_connected">Connected</string>
     <string name="devices_connected_latency">Connected · %d ms</string>
+    <string name="devices_battery">Battery %d%%</string>
+    <string name="devices_charging">Battery %d%%, charging</string>
     <string name="devices_offline">Not connected</string>
     <string name="devices_failed">EcoLink could not open the network. Close the app and open it again.</string>
     <string name="devices_unpair">Unpair</string>
