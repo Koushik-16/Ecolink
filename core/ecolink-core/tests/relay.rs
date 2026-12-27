@@ -506,3 +506,73 @@ fn nothing_locks_up_or_stays_apart_under_stress() {
     std::thread::scope(|scope| nodes.iter().for_each(|node| drop(scope.spawn(|| node.stop()))));
     assert!(started.elapsed() < Duration::from_secs(8), "stopping took {:?}", started.elapsed());
 }
+
+/// All devices of a large group come back at the same time, for example after a power cut.
+#[test]
+fn fifteen_devices_find_each_other_and_come_back_together() {
+    let keys: Vec<_> = (0..15).map(|_| generate_identity()).collect();
+    let kind = |index: usize| if index == 0 { Pc } else { Phone };
+    let start = |index: usize, port: u16, peers: Vec<PeerRecord>| {
+        Device::start(kind(index), keys[index].clone(), port, peers)
+    };
+    let wait_all = |all: &[Device]| {
+        let started = Instant::now();
+        let is_complete = |d: &Device| d.ways.lock().unwrap().len() == all.len() - 1;
+        while !all.iter().all(is_complete) {
+            let counts: Vec<_> = all.iter().map(|d| d.ways.lock().unwrap().len()).collect();
+            assert!(started.elapsed() < Duration::from_secs(60), "apart: {counts:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        started.elapsed()
+    };
+    let all: Vec<_> = (0..15).map(|index| start(index, 0, vec![])).collect();
+    for phone in &all[1..] {
+        phone.node.pair(all[0].node.show_code(60_000).unwrap().text).unwrap();
+    }
+    println!("introduced after {:?}", wait_all(&all));
+
+    let ports: Vec<_> = all.iter().map(|d| d.node.listen_port()).collect();
+    let mut saved = vec![];
+    for device in &all {
+        let mut peers = HashMap::new();
+        for event in device.events.try_iter() {
+            if let NodeEvent::Paired { peer } | NodeEvent::PeerUpdated { peer } = event {
+                peers.insert(peer.device_id.clone(), peer);
+            }
+        }
+        assert_eq!(peers.len(), 14);
+        saved.push(peers.into_values().collect::<Vec<_>>());
+    }
+    let nodes: Vec<_> = all.iter().map(|d| d.node.clone()).collect();
+    std::thread::scope(|scope| nodes.iter().for_each(|node| drop(scope.spawn(|| node.stop()))));
+    drop(nodes);
+    drop(all);
+    let all: Vec<_> = saved.into_iter().enumerate().map(|(index, peers)| start(index, ports[index], peers)).collect();
+    let back = wait_all(&all);
+    println!("back after {back:?}");
+    assert!(back < Duration::from_secs(20), "{back:?}");
+
+    // Everyone hears everyone, and nothing drops out while all are busy.
+    for device in &all {
+        while device.events.try_recv().is_ok() {}
+    }
+    for one in &all {
+        for other in all.iter().filter(|other| other.id() != one.id()) {
+            one.node.send(other.id(), text(one.id())).unwrap();
+        }
+    }
+    for device in &all {
+        let mut missing: Vec<_> = all.iter().map(Device::id).filter(|id| *id != device.id()).collect();
+        while !missing.is_empty() {
+            let from = device.wait("text", |e| match e {
+                NodeEvent::Message { device_id, message: FeatureMessage::Clipboard(item) } => {
+                    assert_eq!(item.text, device_id);
+                    Some(device_id)
+                }
+                NodeEvent::SessionDown { device_id, .. } => panic!("lost {device_id}"),
+                _ => None,
+            });
+            missing.retain(|id| *id != from);
+        }
+    }
+}

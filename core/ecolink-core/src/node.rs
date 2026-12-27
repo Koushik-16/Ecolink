@@ -63,8 +63,9 @@ const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
 const MAX_SILENCE: Duration = Duration::from_secs(30);
 /// Longer than two keep-alives: a session without any sign of life since then may be dead.
 const SILENCE: Duration = Duration::from_secs(10);
-/// Connections that have not yet proved they belong to a paired device.
-const MAX_GREETINGS: usize = 16;
+/// Connections that have not yet proved they belong to a paired device. Many devices may
+/// come back at the same time, each over all addresses it knows.
+const MAX_GREETINGS: usize = 64;
 pub(crate) const MAX_ENDPOINTS: usize = 4;
 /// A woken device needs some time to connect; later calls would only surprise.
 const WAKE_CALL_LIFETIME: Duration = Duration::from_secs(90);
