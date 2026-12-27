@@ -1,8 +1,5 @@
 package com.example.ecolink.ui.device
 
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.FilledTonalIconToggleButton
-import androidx.compose.material3.RadioButton
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
@@ -26,10 +23,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -43,7 +44,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,14 +69,18 @@ import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.IconBadge
 import com.example.ecolink.ui.Item
 import com.example.ecolink.ui.SectionTitle
+import com.example.ecolink.ui.live
+import com.example.ecolink.ui.textScale
+import com.example.ecolink.ui.textWidth
 
 /** Large buttons for what can be done with the other device. */
 @Composable
 internal fun ControlTiles(controls: List<ControlState>, onClick: (ControlState) -> Unit) {
     if (controls.isEmpty()) return
     SectionTitle(ControlGroup.Use.title)
+    val tile = 92.dp * textScale
     BoxWithConstraints {
-        val columns = (maxWidth / 88.dp).toInt().coerceIn(3, 7)
+        val columns = (maxWidth / tile).toInt().coerceIn(2, 7)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (row in controls.chunked(columns)) {
                 Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
@@ -129,7 +133,7 @@ internal fun AppStrip(apps: List<AppInfo>, onOpen: (AppInfo) -> Unit, onAll: () 
             contentPadding = PaddingValues(8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(apps.take(24), key = { it.id }) { AppIcon(it, Modifier.width(76.dp)) { onOpen(it) } }
+            items(apps.take(24), key = { it.id }) { AppIcon(it, Modifier.width(76.dp * textScale)) { onOpen(it) } }
         }
     }
 }
@@ -188,7 +192,7 @@ internal fun SoundPanel(status: DeviceStatus, features: Set<String>, onChange: (
                         selected = status.ringer == ringer.value,
                         onClick = { onChange("ringer", ringer.value) },
                         shape = SegmentedButtonDefaults.itemShape(index, choices.size),
-                        icon = { Icon(painterResource(ringer.icon), null, Modifier.size(18.dp)) },
+                        icon = { if (textWidth >= 380.dp) Icon(painterResource(ringer.icon), null, Modifier.size(18.dp)) },
                     ) { Text(stringResource(ringer.title), maxLines = 1) }
                 }
             }
@@ -250,6 +254,7 @@ internal fun SyncedFolders(
             }
             Item(
                 folder.name, text = text, icon = R.drawable.ic_folder,
+                isTrailingWide = progress?.isRunning != true,
                 trailing = {
                     if (progress?.isRunning == true) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
@@ -279,7 +284,7 @@ internal fun HeadphonesPanel(device: LinkedDevice, switch: HeadphoneSwitch, onLi
     val context = LocalContext.current
     val name = device.status?.headphones.orEmpty()
     val canSwitch = HeadphoneSwitch.SWITCH in device.features
-    val hasOwn = switch.hasOwn()
+    val hasOwn = live { switch.hasOwn() }
     if (!device.isConnected || device.isOverBluetooth || name.isEmpty() && !(hasOwn && canSwitch)) return
     SectionTitle(R.string.headphones_title)
     Group {

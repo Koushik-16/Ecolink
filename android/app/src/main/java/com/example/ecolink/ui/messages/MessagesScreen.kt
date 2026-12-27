@@ -2,19 +2,10 @@ package com.example.ecolink.ui.messages
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.FilterChip
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import com.example.ecolink.core.CoreException
-import com.example.ecolink.core.SimInfo
-import com.example.ecolink.core.SmsAttachment
-import com.example.ecolink.link.LinkManager
-import com.example.ecolink.ui.rememberPicture
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -30,11 +22,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +44,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -62,10 +59,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.ecolink.R
 import com.example.ecolink.calls.CallCenter
+import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.PhoneBookInfo
+import com.example.ecolink.core.SimInfo
+import com.example.ecolink.core.SmsAttachment
 import com.example.ecolink.core.SmsMessage
 import com.example.ecolink.core.SmsPage
 import com.example.ecolink.core.SmsThread
+import com.example.ecolink.link.LinkManager
 import com.example.ecolink.sms.SmsCenter
 import com.example.ecolink.ui.BackBar
 import com.example.ecolink.ui.EmptyState
@@ -76,6 +77,7 @@ import com.example.ecolink.ui.clockTime
 import com.example.ecolink.ui.dayName
 import com.example.ecolink.ui.daysAgo
 import com.example.ecolink.ui.pageWidth
+import com.example.ecolink.ui.rememberPicture
 import com.example.ecolink.ui.shortTime
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -258,6 +260,7 @@ internal fun MessagesContent(
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 700.dp
+        val listWidth = if (maxWidth < 800.dp) 280.dp else 340.dp
         val title = when {
             choosing -> stringResource(R.string.messages_new)
             open != null && !isWide -> open.title
@@ -279,7 +282,7 @@ internal fun MessagesContent(
             when {
                 choosing -> Recipients(book, start, page.pageWidth())
                 isWide -> Row(page.padding(horizontal = 16.dp), Arrangement.spacedBy(16.dp)) {
-                    Threads(threads, open?.threadId, onShow, Modifier.width(340.dp))
+                    Threads(threads, open?.threadId, onShow, Modifier.width(listWidth))
                     if (open != null) {
                         Messages(open, sims, attachments, onSend, onOlder, Modifier.weight(1f))
                     } else {
@@ -358,7 +361,7 @@ private fun Messages(
         var text by rememberSaveable(open.number) { mutableStateOf("") }
         var simId by rememberSaveable { mutableStateOf("") }
         if (sims.size > 1) {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 for (sim in sims) {
                     // Without a choice the phone takes its usual one.
                     FilterChip(

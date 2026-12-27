@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import com.example.ecolink.link.Background
 import com.example.ecolink.link.LinkService
+import com.example.ecolink.ui.BesideCutout
 import com.example.ecolink.ui.EcolinkNavigation
 import com.example.ecolink.ui.OpenPage
 import com.example.ecolink.ui.setup.SetupScreen
@@ -34,10 +35,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) openPage = read(intent)
         setContent {
             EcolinkTheme {
-                if (ready) {
-                    EcolinkNavigation(openPage, onOpened = { openPage = null })
-                } else {
-                    SetupScreen(onBattery = { background.ask(this) }, onDone = ::finishSetup)
+                BesideCutout {
+                    if (ready) {
+                        EcolinkNavigation(openPage, onOpened = { openPage = null })
+                    } else {
+                        SetupScreen(onBattery = { background.ask(this) }, onDone = ::finishSetup)
+                    }
                 }
             }
         }

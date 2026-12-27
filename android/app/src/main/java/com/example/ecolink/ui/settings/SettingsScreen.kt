@@ -48,6 +48,8 @@ import com.example.ecolink.ui.BackBar
 import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.Item
 import com.example.ecolink.ui.SectionTitle
+import com.example.ecolink.ui.isNarrow
+import com.example.ecolink.ui.live
 import com.example.ecolink.ui.pageWidth
 import com.example.ecolink.ui.setup.Step
 import com.example.ecolink.ui.setup.isGranted
@@ -88,16 +90,13 @@ private val MEDIA_PERMISSIONS = arrayOf(
 fun SettingsScreen(onClose: () -> Unit, model: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val values by model.settings.values.collectAsStateWithLifecycle()
-    var media by remember { mutableStateOf(false) }
+    val media = live { context.isGranted(Manifest.permission.READ_MEDIA_IMAGES) }
     var folders by remember { mutableStateOf(model.folders()) }
     LifecycleResumeEffect(Unit) {
-        media = context.isGranted(Manifest.permission.READ_MEDIA_IMAGES)
         folders = model.folders()
         onPauseOrDispose {}
     }
-    val askMedia = rememberPermissionRequest(*MEDIA_PERMISSIONS) {
-        media = context.isGranted(Manifest.permission.READ_MEDIA_IMAGES)
-    }
+    val askMedia = rememberPermissionRequest(*MEDIA_PERMISSIONS) {}
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         if (it != null) model.addFolder(it)
         folders = model.folders()
@@ -141,7 +140,7 @@ fun SettingsScreen(onClose: () -> Unit, model: SettingsViewModel = hiltViewModel
                 for ((tree, name) in folders) {
                     Item(
                         name,
-                        modifier = Modifier.padding(start = 60.dp),
+                        modifier = Modifier.padding(start = if (isNarrow) 40.dp else 60.dp), isTrailingWide = true,
                         trailing = {
                             TextButton(onClick = {
                                 model.removeFolder(tree)

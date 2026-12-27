@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,7 +44,10 @@ import com.example.ecolink.link.LinkManager
 import com.example.ecolink.ui.BackBar
 import com.example.ecolink.ui.EmptyState
 import com.example.ecolink.ui.explanation
+import com.example.ecolink.ui.isNarrow
+import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.pageWidth
+import com.example.ecolink.ui.windowHeight
 import com.example.ecolink.ui.theme.BrandGradient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -123,8 +128,8 @@ fun ShowCodeScreen(onClose: () -> Unit, model: ShowCodeViewModel = hiltViewModel
                 .fillMaxSize()
                 .padding(insets)
                 .verticalScroll(rememberScrollState())
-                .pageWidth(480.dp)
-                .padding(24.dp),
+                .pageWidth(if (isShort) 720.dp else 480.dp)
+                .padding(if (isNarrow || isShort) 16.dp else 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
@@ -140,19 +145,20 @@ fun ShowCodeScreen(onClose: () -> Unit, model: ShowCodeViewModel = hiltViewModel
 
 @Composable
 internal fun ShownCode(code: CodeState.Shown) {
-    Column(
-        Modifier.clip(MaterialTheme.shapes.extraLarge).background(BrandGradient).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    val short = isShort
+    // The whole code has to be visible at once.
+    val largest = (windowHeight - if (short) 150.dp else 300.dp).coerceIn(180.dp, 440.dp)
+    val image: @Composable () -> Unit = {
         // Always dark on white, because not every scanner reads inverted codes.
         Image(
             bitmap = code.image,
             contentDescription = stringResource(R.string.show_image),
             filterQuality = FilterQuality.None,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.large)
+            modifier = Modifier.widthIn(max = largest).fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.large)
                 .background(Color.White).padding(8.dp),
         )
+    }
+    val time: @Composable () -> Unit = {
         Text(
             stringResource(R.string.show_time_left, DateUtils.formatElapsedTime(code.secondsLeft)),
             style = MaterialTheme.typography.titleMedium, color = Color.White,
@@ -161,6 +167,23 @@ internal fun ShownCode(code: CodeState.Shown) {
             progress = { code.secondsLeft / 120f }, modifier = Modifier.fillMaxWidth(),
             color = Color.White, trackColor = Color.White.copy(alpha = 0.3f), drawStopIndicator = {},
         )
+    }
+    val card = Modifier.clip(MaterialTheme.shapes.extraLarge).background(BrandGradient).padding(20.dp)
+    if (short) {
+        Row(card, Arrangement.spacedBy(24.dp), Alignment.CenterVertically) {
+            image()
+            Column(
+                Modifier.weight(1f), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally,
+            ) {
+                time()
+                Text(stringResource(R.string.show_hint), textAlign = TextAlign.Center, color = Color.White)
+            }
+        }
+        return
+    }
+    Column(card, Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+        image()
+        time()
     }
     Text(
         stringResource(R.string.show_hint), textAlign = TextAlign.Center,

@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ecolink.MainActivity
 import com.example.ecolink.R
 import com.example.ecolink.core.CallInput
+import com.example.ecolink.ui.BesideCutout
 import com.example.ecolink.ui.calls.CallScreen
 import com.example.ecolink.ui.calls.dialerTools
 import com.example.ecolink.ui.theme.EcolinkTheme
@@ -75,26 +76,28 @@ class CallActivity : ComponentActivity() {
                 if (calls.calls.isEmpty() && !isDialing) finish()
             }
             EcolinkTheme {
-                Scaffold { insets ->
-                    if (!center.hasPhone && through == null) {
-                        Text(stringResource(R.string.calls_no_phone), Modifier.padding(insets).padding(24.dp))
-                        return@Scaffold
+                BesideCutout {
+                    Scaffold { insets ->
+                        if (!center.hasPhone && through == null) {
+                            Text(stringResource(R.string.calls_no_phone), Modifier.padding(insets).padding(24.dp))
+                            return@Scaffold
+                        }
+                        CallScreen(
+                            calls = calls,
+                            book = if (through == null) book else books[through],
+                            initialNumber = number,
+                            onInput = ::handle,
+                            modifier = Modifier.fillMaxSize().padding(insets),
+                            takers = takers,
+                            tools = dialerTools(personal, settings, reminders, ::message),
+                            phones = if (through == null) emptyMap() else phones,
+                            phone = through,
+                            onPhone = {
+                                phone = it
+                                center.lastPhone = it
+                            },
+                        )
                     }
-                    CallScreen(
-                        calls = calls,
-                        book = if (through == null) book else books[through],
-                        initialNumber = number,
-                        onInput = ::handle,
-                        modifier = Modifier.fillMaxSize().padding(insets),
-                        takers = takers,
-                        tools = dialerTools(personal, settings, reminders, ::message),
-                        phones = if (through == null) emptyMap() else phones,
-                        phone = through,
-                        onPhone = {
-                            phone = it
-                            center.lastPhone = it
-                        },
-                    )
                 }
             }
         }

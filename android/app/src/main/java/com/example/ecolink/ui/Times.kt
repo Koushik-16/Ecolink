@@ -20,6 +20,7 @@ internal fun daysAgo(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefaul
 /** The time for today, "Yesterday" or a weekday for this week, and a date for everything older. */
 @Composable
 fun shortTime(atMs: Long): String {
+    today()
     val context = LocalContext.current
     return if (daysAgo(atMs, System.currentTimeMillis()) == 0L) clockTime(context, atMs) else dayName(context, atMs)
 }

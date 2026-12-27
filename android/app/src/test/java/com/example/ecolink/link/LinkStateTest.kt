@@ -47,6 +47,16 @@ class LinkStateTest {
     }
 
     @Test
+    fun `a silent device is marked until it is heard again`() {
+        val quiet = connected.withQuiet(setOf("id-desk"))
+        assertTrue(quiet.devices.single().isQuiet)
+        assertTrue(quiet.devices.single().isConnected)
+        assertFalse(quiet.after(NodeEvent.Latency("id-desk", 5u)).devices.single().isQuiet)
+        assertFalse(quiet.withQuiet(emptySet()).devices.single().isQuiet)
+        assertFalse(paired.withQuiet(setOf("id-desk")).devices.single().isQuiet)
+    }
+
+    @Test
     fun `battery status lasts as long as the connection`() {
         val status = DeviceStatus(80u, true, 1u, 2u, "", emptyList(), "wifi", 3u, null, "normal", 50u, false, false, emptyList())
         val known = connected.after(NodeEvent.Status("id-desk", status))

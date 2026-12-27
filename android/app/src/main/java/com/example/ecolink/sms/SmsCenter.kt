@@ -99,6 +99,10 @@ class SmsCenter @Inject constructor(
 
     override fun onStart(node: Node) = permissionsChanged()
 
+    override fun onCheck() {
+        if (isAllowed && !isWatching) permissionsChanged()
+    }
+
     /** Call after the user answered the permission question. */
     fun permissionsChanged() {
         link.refreshAbilities()

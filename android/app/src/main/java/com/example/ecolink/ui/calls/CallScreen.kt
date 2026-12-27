@@ -60,7 +60,10 @@ import com.example.ecolink.core.CallsInfo
 import com.example.ecolink.core.PhoneBookInfo
 import com.example.ecolink.core.SimInfo
 import com.example.ecolink.ui.Item
+import com.example.ecolink.ui.isNarrow
+import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.pageWidth
+import com.example.ecolink.ui.textScale
 import com.example.ecolink.ui.theme.BrandAccent
 import kotlinx.coroutines.delay
 
@@ -156,9 +159,10 @@ internal fun RoundButton(
     container: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     content: Color = MaterialTheme.colorScheme.onSurface,
     turn: Float = 0f,
+    modifier: Modifier = Modifier.width(80.dp * textScale.coerceAtMost(1.3f)),
     onClick: () -> Unit,
 ) {
-    Column(Modifier.width(80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(onClick = onClick, shape = CircleShape, color = container, contentColor = content) {
             Box(Modifier.size(64.dp), Alignment.Center) {
                 Icon(painterResource(icon), title, Modifier.size(28.dp).rotate(turn))
@@ -183,9 +187,10 @@ private fun RunningCalls(
 ) {
     var showKeys by rememberSaveable { mutableStateOf(false) }
     Column(
-        modifier.verticalScroll(rememberScrollState()).pageWidth(560.dp).padding(24.dp),
+        modifier.verticalScroll(rememberScrollState()).pageWidth(if (isShort) 840.dp else 560.dp)
+            .padding(if (isShort || isNarrow) 12.dp else 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isShort) 12.dp else 20.dp),
     ) {
         for (call in calls.calls) CallCard(call, calls.fullControl, replies, onInput)
         if (!calls.fullControl || calls.calls.all { it.state == "ringing" }) return@Column
@@ -261,15 +266,11 @@ private fun CallCard(
     onInput: (CallInput) -> Unit,
 ) {
     fun send(action: String) = onInput(CallInput(action, call.id, ""))
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Avatar(call.name, 112.dp)
+    val about: @Composable () -> Unit = {
+        Avatar(call.name, if (isShort) 72.dp else 112.dp)
         Text(
             call.title(LocalContext.current), style = MaterialTheme.typography.headlineMedium,
-            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp),
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = if (isShort) 0.dp else 12.dp),
         )
         if (call.name.isNotEmpty() && call.number.isNotEmpty()) {
             Text(call.number, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -283,7 +284,9 @@ private fun CallCard(
             },
             style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.tertiary,
         )
-        Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+    }
+    val buttons: @Composable () -> Unit = {
+        Row(Modifier.padding(top = if (isShort) 0.dp else 20.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
             val colors = MaterialTheme.colorScheme
             val ringing = call.state == "ringing"
             // The receiver of the icon points down, as for hanging up.
@@ -302,6 +305,21 @@ private fun CallCard(
             }
         }
         if (fullControl && call.state == "ringing") RingingExtras(call, replies, onInput)
+    }
+    val middle = Alignment.CenterHorizontally
+    val space = Arrangement.spacedBy(8.dp)
+    // Answering must not need scrolling, however the phone is held.
+    if (isShort) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(24.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), space, middle) { about() }
+            Column(Modifier.weight(1f), space, middle) { buttons() }
+        }
+        for (member in call.members) Member(member, onInput)
+        return
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), space, middle) {
+        about()
+        buttons()
         for (member in call.members) Member(member, onInput)
     }
 }
@@ -345,7 +363,7 @@ private fun RingingExtras(call: CallInfo, replies: List<String>, onInput: (CallI
 /** One person in a conference. */
 @Composable
 private fun Member(member: CallMember, onInput: (CallInput) -> Unit) = Item(
-    member.name.ifEmpty { member.number }, leading = { Avatar(member.name, 40.dp) },
+    member.name.ifEmpty { member.number }, leading = { Avatar(member.name, 40.dp) }, isTrailingWide = true,
     trailing = {
         Row {
             TextButton(onClick = { onInput(CallInput("split", member.id, "")) }) {

@@ -1,7 +1,7 @@
 package com.example.ecolink.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
@@ -27,6 +27,7 @@ import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.Hint
 import com.example.ecolink.ui.Item
 import com.example.ecolink.ui.SectionTitle
+import com.example.ecolink.ui.isNarrow
 
 /** Settings of the phone app. */
 @Composable
@@ -38,7 +39,10 @@ internal fun DialerOptions(settings: DialerSettings, center: CallCenter) {
     if (!center.isPhoneApp) Hint(R.string.dialer_only_phone_app)
     Group {
         Item(stringResource(R.string.dialer_unknown), text = stringResource(R.string.dialer_unknown_text), icon = R.drawable.ic_person)
-        Row(Modifier.padding(start = 76.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            Modifier.padding(start = if (isNarrow) 16.dp else 76.dp, end = 16.dp, bottom = 12.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
             for ((rule, title) in listOf(
                 UnknownCallers.Ring to R.string.dialer_unknown_ring,
                 UnknownCallers.Silence to R.string.dialer_unknown_silence,

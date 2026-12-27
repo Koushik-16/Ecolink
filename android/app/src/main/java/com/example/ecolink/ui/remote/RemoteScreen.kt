@@ -11,16 +11,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -42,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +77,12 @@ import com.example.ecolink.remote.combination
 import com.example.ecolink.remote.typed
 import com.example.ecolink.ui.BackBar
 import com.example.ecolink.ui.device.deviceViewModel
+import com.example.ecolink.ui.isNarrow
+import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.pageWidth
+import com.example.ecolink.ui.textWidth
+import com.example.ecolink.ui.windowHeight
+import com.example.ecolink.ui.windowWidth
 
 internal enum class RemotePage(@param:StringRes val title: Int, @param:DrawableRes val icon: Int) {
     Touchpad(R.string.remote_touchpad, R.drawable.ic_mouse),
@@ -102,18 +112,25 @@ internal fun RemoteContent(
     first: RemotePage = RemotePage.Touchpad,
 ) {
     var page by rememberSaveable { mutableStateOf(first) }
+    // On its side, the pad would have no height left below everything else.
+    val short = isShort
+    val isTablet = windowWidth >= 600.dp && windowHeight >= 700.dp
     Scaffold(topBar = { BackBar(stringResource(R.string.control_remote), onClose) }) { insets ->
-        Column(
-            Modifier.fillMaxSize().padding(insets).imePadding().pageWidth(960.dp).padding(16.dp),
-            Arrangement.spacedBy(12.dp),
-        ) {
+        val lines = remember { mutableStateListOf<List<Offset>>() }
+        val choice: @Composable () -> Unit = {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 RemotePage.entries.forEachIndexed { index, it ->
                     SegmentedButton(
                         selected = page == it, onClick = { page = it },
                         shape = SegmentedButtonDefaults.itemShape(index, RemotePage.entries.size),
-                        icon = { Icon(painterResource(it.icon), contentDescription = null) },
-                    ) { Text(stringResource(it.title), maxLines = 1) }
+                        icon = { if (textWidth >= 380.dp && !short) Icon(painterResource(it.icon), contentDescription = null) },
+                    ) {
+                        val small = isNarrow || short
+                        Text(
+                            stringResource(it.title), maxLines = 1, softWrap = false,
+                            style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
             Text(
@@ -121,10 +138,40 @@ internal fun RemoteContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (isConnected) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
+        }
+        val surface: @Composable (Modifier) -> Unit = { size ->
             when (page) {
-                RemotePage.Touchpad -> Touchpad(send)
-                RemotePage.Slides -> Slides(send)
-                RemotePage.Drawing -> Drawing(send)
+                RemotePage.Touchpad -> Pad(R.string.remote_pad_hint, send, size)
+                RemotePage.Slides -> Slides(send, size)
+                RemotePage.Drawing -> Drawing(lines, send, size)
+            }
+        }
+        val tools: @Composable () -> Unit = {
+            when (page) {
+                RemotePage.Touchpad -> TouchpadTools(send, showAllKeys = short || isTablet)
+                RemotePage.Slides -> SlideTools(send)
+                RemotePage.Drawing -> DrawingTools(lines::clear)
+            }
+        }
+        val all = Modifier.fillMaxSize().padding(insets).imePadding().pageWidth(960.dp)
+        if (short) {
+            Row(all.padding(horizontal = 12.dp).padding(bottom = 12.dp), Arrangement.spacedBy(12.dp)) {
+                surface(Modifier.weight(1f).fillMaxHeight())
+                Column(
+                    Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    Arrangement.spacedBy(8.dp),
+                ) {
+                    choice()
+                    tools()
+                }
+            }
+        } else {
+            Column(all.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+                choice()
+                // The buttons of a mouse are below the pad, and those for slides are above.
+                if (page == RemotePage.Slides) tools()
+                surface(Modifier.weight(1f).fillMaxWidth())
+                if (page != RemotePage.Slides) tools()
             }
         }
     }
@@ -133,13 +180,12 @@ internal fun RemoteContent(
 // ---- Touchpad and keyboard ----
 
 @Composable
-private fun ColumnScope.Touchpad(send: (PointerInput) -> Unit) {
-    Pad(R.string.remote_pad_hint, send, Modifier.weight(1f).fillMaxWidth())
+private fun TouchpadTools(send: (PointerInput) -> Unit, showAllKeys: Boolean) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         MouseButton(R.string.remote_left, "button_down", "button_up", "click", send, Modifier.weight(1f))
         MouseButton(R.string.remote_right, null, "right_click", "right_click", send, Modifier.weight(1f))
     }
-    Keyboard(send)
+    Keyboard(send, showAllKeys)
 }
 
 @Composable
@@ -247,13 +293,13 @@ private val KEYS = listOf(
 )
 
 @Composable
-private fun Keyboard(send: (PointerInput) -> Unit) {
+private fun Keyboard(send: (PointerInput) -> Unit, showAllKeys: Boolean) {
     var held by remember { mutableStateOf(emptySet<HeldKey>()) }
     fun key(name: String) {
         send(Inputs.key(combination(held, name)))
         held = emptySet()
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+    val keys: @Composable () -> Unit = {
         for (modifier in HeldKey.entries) {
             FilterChip(
                 selected = modifier in held, label = { Text(modifier.name) },
@@ -261,6 +307,11 @@ private fun Keyboard(send: (PointerInput) -> Unit) {
             )
         }
         for ((label, name) in KEYS) TextButton(onClick = { key(name) }) { Text(label) }
+    }
+    if (showAllKeys) {
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) { keys() }
+    } else {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) { keys() }
     }
     var text by remember { mutableStateOf("") }
     OutlinedTextField(
@@ -289,13 +340,20 @@ private fun Keyboard(send: (PointerInput) -> Unit) {
 // ---- Presentation ----
 
 @Composable
-private fun ColumnScope.Slides(send: (PointerInput) -> Unit) {
-    fun key(name: String): () -> Unit = { send(Inputs.key(name)) }
+private fun SlideTools(send: (PointerInput) -> Unit) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(key("f5"), Modifier.weight(1f)) { Text(stringResource(R.string.remote_start), maxLines = 1) }
-        FilledTonalButton(key("b"), Modifier.weight(1f)) { Text(stringResource(R.string.remote_black), maxLines = 1) }
-        FilledTonalButton(key("escape"), Modifier.weight(1f)) { Text(stringResource(R.string.remote_end), maxLines = 1) }
+        for ((name, title) in listOf("f5" to R.string.remote_start, "b" to R.string.remote_black, "escape" to R.string.remote_end)) {
+            FilledTonalButton(
+                { send(Inputs.key(name)) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp),
+            ) { Text(stringResource(title), maxLines = 1) }
+        }
     }
+    TextButton({ send(Inputs.key("ctrl+l")) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.remote_laser)) }
+}
+
+@Composable
+private fun Slides(send: (PointerInput) -> Unit, modifier: Modifier) = Column(modifier, Arrangement.spacedBy(12.dp)) {
+    fun key(name: String): () -> Unit = { send(Inputs.key(name)) }
     Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
         FilledTonalButton(key("page_up"), Modifier.weight(1f).fillMaxSize(), shape = MaterialTheme.shapes.large) {
             Icon(painterResource(R.drawable.ic_back), stringResource(R.string.remote_previous))
@@ -304,21 +362,17 @@ private fun ColumnScope.Slides(send: (PointerInput) -> Unit) {
             Icon(painterResource(R.drawable.ic_forward), stringResource(R.string.remote_next))
         }
     }
-    TextButton(key("ctrl+l"), Modifier.align(Alignment.CenterHorizontally)) {
-        Text(stringResource(R.string.remote_laser))
-    }
     Pad(R.string.remote_laser_hint, send, Modifier.weight(1f).fillMaxWidth())
 }
 
 // ---- Drawing pad ----
 
 @Composable
-private fun ColumnScope.Drawing(send: (PointerInput) -> Unit) {
-    val lines = remember { mutableStateListOf<List<Offset>>() }
+private fun Drawing(lines: SnapshotStateList<List<Offset>>, send: (PointerInput) -> Unit, modifier: Modifier) {
     val color = MaterialTheme.colorScheme.primary
     val description = stringResource(R.string.remote_drawing)
     Canvas(
-        Modifier.weight(1f).fillMaxWidth().clip(MaterialTheme.shapes.large)
+        modifier.clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .semantics { contentDescription = description }
             .pointerInput(send) {
@@ -356,11 +410,15 @@ private fun ColumnScope.Drawing(send: (PointerInput) -> Unit) {
             drawPath(path, color, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
+}
+
+@Composable
+private fun DrawingTools(onClear: () -> Unit) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Text(
             stringResource(R.string.remote_drawing_hint), Modifier.weight(1f),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        TextButton(onClick = lines::clear) { Text(stringResource(R.string.remote_clear)) }
+        TextButton(onClick = onClear) { Text(stringResource(R.string.remote_clear)) }
     }
 }

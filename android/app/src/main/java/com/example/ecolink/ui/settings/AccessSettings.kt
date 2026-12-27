@@ -6,17 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.ecolink.R
 import com.example.ecolink.link.Front
 import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.SectionTitle
+import com.example.ecolink.ui.live
 import com.example.ecolink.ui.setup.Step
 
 /** What paired devices may open and change here. Both are pages of Android's own settings. */
@@ -25,13 +21,8 @@ internal fun AccessSettings(onChanged: () -> Unit) {
     val context = LocalContext.current
     fun read() = Settings.canDrawOverlays(context) to
         context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
-    var allowed by remember { mutableStateOf(read()) }
-    LifecycleResumeEffect(Unit) {
-        allowed = read()
-        // Other devices then show or hide the controls at once.
-        onChanged()
-        onPauseOrDispose {}
-    }
+    // Other devices then show or hide the controls at once.
+    val allowed = live(onChange = onChanged) { read() }
     SectionTitle(R.string.settings_apps_section)
     if (!allowed.first) RestrictedHint()
     Group {

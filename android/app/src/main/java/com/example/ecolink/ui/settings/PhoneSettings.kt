@@ -12,7 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -22,12 +21,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.booleanResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ecolink.NotificationRule
 import com.example.ecolink.R
@@ -43,6 +39,7 @@ import com.example.ecolink.ui.Hint
 import com.example.ecolink.ui.InstalledAppIcon
 import com.example.ecolink.ui.Item
 import com.example.ecolink.ui.SectionTitle
+import com.example.ecolink.ui.live
 import com.example.ecolink.ui.setup.Step
 import com.example.ecolink.ui.setup.isGranted
 import com.example.ecolink.ui.setup.rememberPermissionRequest
@@ -70,11 +67,7 @@ internal fun RestrictedHint() {
 internal fun NotificationSettings(settings: Settings, center: NotificationCenter) {
     val context = LocalContext.current
     val values by settings.values.collectAsStateWithLifecycle()
-    var allowed by remember { mutableStateOf(center.isAllowed) }
-    LifecycleResumeEffect(Unit) {
-        allowed = center.isAllowed
-        onPauseOrDispose {}
-    }
+    val allowed = live { center.isAllowed }
     SectionTitle(R.string.settings_notifications)
     if (!allowed) RestrictedHint()
     Group {
@@ -145,28 +138,17 @@ private fun AppRule(id: String, name: String, rule: NotificationRule, onChange: 
 @Composable
 internal fun CallSettings(center: CallCenter) {
     val context = LocalContext.current
-    var calls by remember { mutableStateOf(center.canCall) }
-    var contacts by remember { mutableStateOf(context.isGranted(Manifest.permission.READ_CONTACTS)) }
-    var recentCalls by remember { mutableStateOf(PhoneBook.RECENT_CALLS.all(context::isGranted)) }
-    var phoneApp by remember { mutableStateOf(center.isPhoneApp) }
-    fun refresh() {
-        calls = center.canCall
-        contacts = context.isGranted(Manifest.permission.READ_CONTACTS)
-        recentCalls = PhoneBook.RECENT_CALLS.all(context::isGranted)
-        phoneApp = center.isPhoneApp
-        center.permissionsChanged()
-    }
-    LifecycleResumeEffect(Unit) {
-        refresh()
-        onPauseOrDispose {}
-    }
-    val askCalls = rememberPermissionRequest(*CallCenter.PERMISSIONS.toTypedArray()) { refresh() }
-    val askContacts = rememberPermissionRequest(Manifest.permission.READ_CONTACTS) { refresh() }
-    val askRecentCalls = rememberPermissionRequest(*PhoneBook.RECENT_CALLS.toTypedArray()) { refresh() }
+    // Other devices then get the new lists at once.
+    val refresh = center::permissionsChanged
+    val calls = live(onChange = refresh) { center.canCall }
+    val contacts = live(onChange = refresh) { context.isGranted(Manifest.permission.READ_CONTACTS) }
+    val recentCalls = live(onChange = refresh) { PhoneBook.RECENT_CALLS.all(context::isGranted) }
+    val phoneApp = live(onChange = refresh) { center.isPhoneApp }
+    val askCalls = rememberPermissionRequest(*CallCenter.PERMISSIONS.toTypedArray()) {}
+    val askContacts = rememberPermissionRequest(Manifest.permission.READ_CONTACTS) {}
+    val askRecentCalls = rememberPermissionRequest(*PhoneBook.RECENT_CALLS.toTypedArray()) {}
     // Android grants the call list together with the role.
-    val askRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        refresh()
-    }
+    val askRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
     SectionTitle(R.string.settings_calls)
     Group {
         Step(
@@ -222,17 +204,9 @@ internal fun SmsSettings(center: SmsCenter) {
         }
         return
     }
-    var allowed by remember { mutableStateOf(center.isAllowed) }
-    fun refresh() {
-        allowed = center.isAllowed
-        center.permissionsChanged()
-    }
-    LifecycleResumeEffect(Unit) {
-        refresh()
-        onPauseOrDispose {}
-    }
+    val allowed = live(onChange = center::permissionsChanged) { center.isAllowed }
     SectionTitle(R.string.settings_sms_section)
-    val ask = rememberPermissionRequest(*SmsCenter.PERMISSIONS.toTypedArray()) { refresh() }
+    val ask = rememberPermissionRequest(*SmsCenter.PERMISSIONS.toTypedArray()) {}
     Group {
         Step(
             R.drawable.ic_chat,
@@ -249,11 +223,7 @@ internal fun SmsSettings(center: SmsCenter) {
 @Composable
 internal fun InputSettings(input: RemoteInput) {
     val context = LocalContext.current
-    var allowed by remember { mutableStateOf(input.isAllowed) }
-    LifecycleResumeEffect(Unit) {
-        allowed = input.isAllowed
-        onPauseOrDispose {}
-    }
+    val allowed = live { input.isAllowed }
     SectionTitle(R.string.settings_input)
     if (!allowed) RestrictedHint()
     Group {

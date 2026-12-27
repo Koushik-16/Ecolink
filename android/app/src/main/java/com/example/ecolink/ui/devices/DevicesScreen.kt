@@ -9,6 +9,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -26,9 +28,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -63,6 +68,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -94,8 +100,12 @@ import com.example.ecolink.ui.device.DevicePages
 import com.example.ecolink.ui.device.Progress
 import com.example.ecolink.ui.device.deviceViewModel
 import com.example.ecolink.ui.icon
+import com.example.ecolink.ui.isNarrow
+import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.pageWidth
 import com.example.ecolink.ui.setup.isGranted
+import com.example.ecolink.ui.textScale
+import com.example.ecolink.ui.textWidth
 import com.example.ecolink.ui.theme.BrandGradient
 import com.example.ecolink.wake.WakeRadio
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -357,7 +367,10 @@ internal fun DevicesContent(
                             painterResource(R.drawable.ic_link), contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp),
                         )
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1, softWrap = false,
+                        )
                     }
                 },
                 actions = {
@@ -366,11 +379,19 @@ internal fun DevicesContent(
                             Icon(painterResource(R.drawable.ic_call), stringResource(R.string.calls_title))
                         }
                     }
-                    for (page in Page.entries) {
+                    // What does not fit next to the name goes into a menu.
+                    val room = textWidth
+                    val direct = when {
+                        room >= 440.dp -> Page.entries.size
+                        room >= 340.dp -> 1
+                        else -> 0
+                    }
+                    for (page in Page.entries.take(direct)) {
                         IconButton(onClick = { onOpen(page) }) {
                             Icon(painterResource(page.icon), stringResource(page.title))
                         }
                     }
+                    if (direct < Page.entries.size) MorePages(Page.entries.drop(direct), onOpen)
                 },
             )
         },
@@ -379,8 +400,10 @@ internal fun DevicesContent(
             if (state.devices.isNotEmpty()) {
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.devices_add)) },
-                    icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
+                    icon = { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.devices_add)) },
                     onClick = { adding = true },
+                    // Otherwise it would cover half of the page.
+                    expanded = !isNarrow && !isShort,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
@@ -388,7 +411,7 @@ internal fun DevicesContent(
         },
     ) { insets ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(350.dp),
+            columns = GridCells.Adaptive(350.dp * textScale),
             modifier = Modifier.fillMaxSize().padding(insets).pageWidth(1100.dp),
             // Leaves room for the button.
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
@@ -419,17 +442,39 @@ internal fun DevicesContent(
     if (adding) AddDevice(onScan, onShowCode, onDismiss = { adding = false })
 }
 
+@Composable
+private fun MorePages(pages: List<Page>, onOpen: (Page) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (page in pages) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(page.title)) },
+                    leadingIcon = { Icon(painterResource(page.icon), contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onOpen(page)
+                    },
+                )
+            }
+        }
+    }
+}
+
 /** The first thing a new user sees. */
 @Composable
 private fun Welcome(onScan: () -> Unit, onShowCode: () -> Unit) {
     Column(
-        Modifier.clip(MaterialTheme.shapes.extraLarge).background(BrandGradient).padding(28.dp),
+        Modifier.clip(MaterialTheme.shapes.extraLarge).background(BrandGradient).padding(if (isNarrow) 20.dp else 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
             painterResource(R.drawable.ic_link), contentDescription = null, tint = Color.White,
-            modifier = Modifier.padding(vertical = 20.dp).size(96.dp),
+            modifier = Modifier.padding(vertical = if (isShort) 0.dp else 20.dp).size(if (isShort) 56.dp else 96.dp),
         )
         Text(
             stringResource(R.string.devices_empty_title), color = Color.White,
@@ -440,14 +485,14 @@ private fun Welcome(onScan: () -> Unit, onShowCode: () -> Unit) {
             textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 12.dp),
         )
         Button(
-            onClick = onScan, modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = onScan, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF12419C)),
         ) {
             Icon(painterResource(R.drawable.ic_camera), null, Modifier.padding(end = 8.dp))
             Text(stringResource(R.string.devices_scan))
         }
         OutlinedButton(
-            onClick = onShowCode, modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = onShowCode, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
         ) {
@@ -507,20 +552,26 @@ private fun Notice(@StringRes title: Int, @StringRes text: Int, @StringRes butto
 /** "Connected" with the delay, or "Not connected". */
 @Composable
 internal fun ConnectionLine(device: LinkedDevice) {
+    val works = device.isConnected && !device.isQuiet
+    // Changes every few seconds. On one line, so that the page does not jump.
+    val showsLatency = works && !device.isPaused && !device.isOverBluetooth && device.latencyMs != null
+    val size = MaterialTheme.typography.bodyMedium.fontSize
     val color =
-        if (device.isConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+        if (works) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Dot(if (device.isConnected) color else MaterialTheme.colorScheme.outlineVariant)
+        Dot(if (works) color else MaterialTheme.colorScheme.outlineVariant)
         Text(
             when {
                 device.isPaused -> stringResource(R.string.devices_paused)
                 !device.isConnected -> stringResource(R.string.devices_offline)
+                device.isQuiet -> stringResource(R.string.devices_quiet)
                 device.isOverBluetooth -> stringResource(R.string.devices_connected_bluetooth)
                 device.latencyMs == null -> stringResource(R.string.devices_connected)
                 else -> stringResource(R.string.devices_connected_latency, device.latencyMs)
             },
             style = MaterialTheme.typography.bodyMedium, color = color,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            autoSize = if (showsLatency) TextAutoSize.StepBased(size * 0.75f, size, 0.5.sp) else null,
+            maxLines = if (showsLatency) 1 else 2, overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -550,25 +601,30 @@ private fun DeviceCard(device: LinkedDevice, actions: DeviceActions) {
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val narrow = isNarrow
+        val battery: @Composable () -> Unit = {
+            device.status?.batteryPercent?.let { Battery(it.toInt(), device.status.charging) }
+        }
+        Column(Modifier.padding(if (narrow) 12.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val colors = MaterialTheme.colorScheme
                 IconBadge(
-                    device.peer.kind.icon, size = 52.dp,
+                    device.peer.kind.icon, size = if (narrow) 44.dp else 52.dp,
                     container = if (device.isConnected) colors.tertiaryContainer else colors.surfaceVariant,
                     content = if (device.isConnected) colors.onTertiaryContainer else colors.onSurfaceVariant,
                 )
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                     Text(
                         device.label, style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        maxLines = if (narrow) 2 else 1, overflow = TextOverflow.Ellipsis,
                     )
                     ConnectionLine(device)
+                    if (narrow) Box(Modifier.padding(top = 4.dp)) { battery() }
                 }
-                device.status?.batteryPercent?.let { Battery(it.toInt(), device.status.charging) }
+                if (!narrow) battery()
                 IconButton(onClick = { actions.onControls(id) }) {
                     Icon(painterResource(R.drawable.ic_controls), stringResource(R.string.devices_controls))
                 }

@@ -20,25 +20,36 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -75,6 +86,7 @@ import com.example.ecolink.streams.Picture
 import com.example.ecolink.streams.StreamCenter
 import com.example.ecolink.streams.StreamKey
 import com.example.ecolink.streams.VideoPlayer
+import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.theme.EcolinkTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -217,8 +229,9 @@ internal fun Viewer(
 ) {
     var typing by remember { mutableStateOf(false) }
     var isFull by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding().imePadding()) {
-        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+    val short = isShort
+    val video: @Composable (Modifier) -> Unit = { size ->
+        Box(size, Alignment.Center) {
             if (picture == null) Waiting(name) else key(picture.id) {
                 Video(picture, onKeyFrame, if (canTouch) onInput else null)
             }
@@ -230,7 +243,8 @@ internal fun Viewer(
                 ) { Icon(painterResource(R.drawable.ic_controls), stringResource(R.string.viewer_controls)) }
             }
         }
-        if (isFull) return@Column
+    }
+    val typingBar: @Composable () -> Unit = {
         if (typing) TypingBar(onInput) { typing = false }
         if (isScreen && picture != null && !canTouch) {
             Text(
@@ -239,23 +253,47 @@ internal fun Viewer(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        Row(
-            Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically,
-        ) {
-            if (canTouch) {
-                BarButton(R.drawable.ic_back, R.string.viewer_back) { onInput(input("back")) }
-                BarButton(R.drawable.ic_home, R.string.viewer_home) { onInput(input("home")) }
-                BarButton(R.drawable.ic_recents, R.string.viewer_recents) { onInput(input("recents")) }
-                BarButton(R.drawable.ic_keyboard, R.string.viewer_type, typing) { typing = !typing }
+    }
+    val buttons: @Composable () -> Unit = {
+        if (canTouch) {
+            BarButton(R.drawable.ic_back, R.string.viewer_back) { onInput(input("back")) }
+            BarButton(R.drawable.ic_home, R.string.viewer_home) { onInput(input("home")) }
+            BarButton(R.drawable.ic_recents, R.string.viewer_recents) { onInput(input("recents")) }
+            BarButton(R.drawable.ic_keyboard, R.string.viewer_type, typing) { typing = !typing }
+        }
+        if (sound != null) BarButton(R.drawable.ic_volume, R.string.streams_sound, sound, onSound)
+        if (picture != null) {
+            BarButton(R.drawable.ic_fullscreen, R.string.viewer_full) {
+                typing = false
+                isFull = true
             }
-            if (sound != null) BarButton(R.drawable.ic_volume, R.string.streams_sound, sound, onSound)
-            if (picture != null) {
-                BarButton(R.drawable.ic_fullscreen, R.string.viewer_full) {
-                    typing = false
-                    isFull = true
+        }
+        BarButton(R.drawable.ic_close, R.string.viewer_close, onClick = onClose)
+    }
+    val page = Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()
+        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).imePadding()
+    // The buttons are where they take the least from the picture. Nothing else says that the page is dark.
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        if (short) {
+            Row(page) {
+                Column(Modifier.weight(1f)) {
+                    video(Modifier.weight(1f).fillMaxWidth())
+                    if (!isFull) typingBar()
+                }
+                if (!isFull) {
+                    Column(
+                        Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                        Arrangement.Center,
+                    ) { buttons() }
                 }
             }
-            BarButton(R.drawable.ic_close, R.string.viewer_close, onClick = onClose)
+        } else {
+            Column(page) {
+                video(Modifier.weight(1f).fillMaxWidth())
+                if (isFull) return@Column
+                typingBar()
+                FlowRow(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly) { buttons() }
+            }
         }
     }
 }

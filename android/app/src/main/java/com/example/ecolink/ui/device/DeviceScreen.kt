@@ -49,7 +49,9 @@ import com.example.ecolink.ui.IconBadge
 import com.example.ecolink.ui.Item
 import com.example.ecolink.ui.devices.ConnectionLine
 import com.example.ecolink.ui.icon
+import com.example.ecolink.ui.isNarrow
 import com.example.ecolink.ui.pageWidth
+import com.example.ecolink.ui.textWidth
 
 @Composable
 fun DeviceScreen(id: String, pages: DevicePages, onClose: () -> Unit) {
@@ -78,11 +80,13 @@ fun DeviceScreen(id: String, pages: DevicePages, onClose: () -> Unit) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { insets ->
+        val isWide = textWidth >= 960.dp
         Column(
-            Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).pageWidth().padding(16.dp),
+            Modifier.fillMaxSize().padding(insets).verticalScroll(scroll).pageWidth(if (isWide) 1200.dp else 720.dp)
+                .padding(16.dp),
         ) {
             DeviceHeader(shown)
-            DeviceControls(shown, model, pages)
+            DeviceControls(shown, model, pages, isWide)
             Group(Modifier.padding(top = 20.dp)) {
                 Item(
                     stringResource(R.string.devices_unpair), text = stringResource(R.string.devices_unpair_hint),
@@ -133,7 +137,7 @@ internal fun DeviceHeader(device: LinkedDevice) {
         horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         IconBadge(
-            device.peer.kind.icon, size = 76.dp,
+            device.peer.kind.icon, size = if (isNarrow) 60.dp else 76.dp,
             container = if (device.isConnected) colors.tertiaryContainer else colors.surfaceVariant,
             content = if (device.isConnected) colors.onTertiaryContainer else colors.onSurfaceVariant,
         )

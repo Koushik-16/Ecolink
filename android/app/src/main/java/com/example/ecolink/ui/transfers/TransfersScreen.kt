@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -118,7 +118,7 @@ internal fun TransferRow(
     val colors = MaterialTheme.colorScheme
     val failed = transfer.state == TransferState.FAILED
     val done = transfer.state == TransferState.DONE
-    Column(Modifier.padding(bottom = if (transfer.state.isFinished) 0.dp else 12.dp)) {
+    Column {
         Item(
             transfer.name, onClick = onOpen, titleLines = 1, titleOverflow = TextOverflow.MiddleEllipsis,
             text = "${stringResource(direction, device)} · $state",
@@ -137,28 +137,25 @@ internal fun TransferRow(
                     },
                 ) }
             },
-            trailing = {
-                if (!transfer.state.isFinished) {
-                    Row {
-                        if (transfer.outgoing && transfer.state == TransferState.PAUSED) {
-                            IconButton(onClick = { center?.resume(transfer.id) }) {
-                                Icon(painterResource(R.drawable.ic_play), stringResource(R.string.resume))
-                            }
-                        } else if (transfer.outgoing) {
-                            IconButton(onClick = { center?.pause(transfer.id) }) {
-                                Icon(painterResource(R.drawable.ic_pause), stringResource(R.string.pause))
-                            }
-                        }
-                        IconButton(onClick = { center?.cancel(transfer.id) }) {
-                            Icon(painterResource(R.drawable.ic_close), stringResource(R.string.cancel))
-                        }
-                    }
-                }
-            },
         )
         if (transfer.state.isFinished) return@Column
         val progress =
             if (transfer.size > 0u) transfer.transferred.toFloat() / transfer.size.toFloat() else 0f
-        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        // The buttons are here, because the name needs the whole width above.
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            if (transfer.outgoing && transfer.state == TransferState.PAUSED) {
+                IconButton(onClick = { center?.resume(transfer.id) }) {
+                    Icon(painterResource(R.drawable.ic_play), stringResource(R.string.resume))
+                }
+            } else if (transfer.outgoing) {
+                IconButton(onClick = { center?.pause(transfer.id) }) {
+                    Icon(painterResource(R.drawable.ic_pause), stringResource(R.string.pause))
+                }
+            }
+            IconButton(onClick = { center?.cancel(transfer.id) }) {
+                Icon(painterResource(R.drawable.ic_close), stringResource(R.string.cancel))
+            }
+        }
     }
 }

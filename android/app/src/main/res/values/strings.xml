@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">EcoLink</string>
     <string name="back">Back</string>
+    <string name="more">More</string>
     <string name="cancel">Cancel</string>
 
     <string name="link_channel">Device link</string>
@@ -32,12 +33,12 @@
     <string name="setup_continue">Continue</string>
 
     <string name="devices_empty_title">No devices yet</string>
-    <string name="devices_empty_text">Open EcoLink on your PC, choose to pair a device, and scan the QR code it shows. Both devices must be on the same Wi-Fi or on this phone\'s hotspot.</string>
+    <string name="devices_empty_text">Open EcoLink on your PC, choose to pair a device, and scan the QR code it shows. All devices must be on the same Wi-Fi, or on the hotspot of any one of them.</string>
     <string name="devices_scan">Scan a QR code</string>
     <string name="devices_show">Show my QR code</string>
     <string name="devices_connected">Connected</string>
     <string name="devices_connected_bluetooth">Connected over Bluetooth</string>
-    <string name="devices_connected_latency">Connected · %d ms</string>
+    <string name="devices_connected_latency">Connected · %d\u00A0ms</string>
     <string name="devices_battery">Battery %d%%</string>
     <string name="devices_charging">Battery %d%%, charging</string>
     <string name="devices_paused">Disconnected by you</string>
@@ -47,6 +48,7 @@
     <string name="settings_bluetooth_title">Without Wi-Fi</string>
     <string name="settings_bluetooth_text">Pair your devices in the Bluetooth settings once. Calls, texts, clipboard and small files then also work without a network.</string>
     <string name="devices_offline">Not connected</string>
+    <string name="devices_quiet">Checking the connection…</string>
     <string name="devices_failed">EcoLink could not open the network. Close the app and open it again.</string>
     <string name="devices_wake">Wake</string>
     <string name="devices_wake_connected">%s is ringing</string>
@@ -84,7 +86,7 @@
     <string name="error_unreachable">The other device could not be reached. Check that both are on the same Wi-Fi, and that the PC\'s firewall allows EcoLink on private networks.</string>
     <string name="error_expired">This code has expired or was already used. Show a new one on the other device.</string>
     <string name="error_rejected">The other device did not accept this code. Show a new one and try again.</string>
-    <string name="error_network">No local network. Connect to Wi-Fi or turn on the hotspot.</string>
+    <string name="error_network">No local network. Connect to Wi-Fi or to the hotspot of one of your devices, or turn on the hotspot here.</string>
     <string name="error_second_pc">EcoLink works with one PC. To use another one, unpair the first PC.</string>
     <string name="error_other">Something went wrong. Try again.</string>
 

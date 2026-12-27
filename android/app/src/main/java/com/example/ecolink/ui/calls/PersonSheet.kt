@@ -93,23 +93,26 @@ internal fun PersonContent(
         Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         val colors = MaterialTheme.colorScheme
-        RoundButton(R.drawable.ic_call, stringResource(R.string.calls_call), colors.tertiary, colors.onTertiary) {
+        // All of them fit next to each other on every screen.
+        val each = Modifier.weight(1f)
+        RoundButton(R.drawable.ic_call, stringResource(R.string.calls_call), colors.tertiary, colors.onTertiary, modifier = each) {
             onDial(number)
         }
         tools.message?.let { open ->
-            RoundButton(R.drawable.ic_chat, stringResource(R.string.calls_message)) { open(name, number) }
+            RoundButton(R.drawable.ic_chat, stringResource(R.string.calls_message), modifier = each) { open(name, number) }
         }
         if (contact != null && book.canEdit) {
             val on = contact.starred
             RoundButton(
                 R.drawable.ic_star, stringResource(R.string.calls_favourite),
                 if (on) colors.primary else colors.surfaceContainerHigh, if (on) colors.onPrimary else colors.onSurface,
+                modifier = each,
             ) { send(if (on) "unstar" else "star", contact.id) }
         }
         if (book?.canBlock == true) {
             val isBlocked = book.blocked.any { numberKey(it) == key }
             val title = if (isBlocked) R.string.calls_unblock else R.string.calls_block
-            RoundButton(R.drawable.ic_block, stringResource(title)) {
+            RoundButton(R.drawable.ic_block, stringResource(title), modifier = each) {
                 if (isBlocked) send("unblock", number) else question = "block"
             }
         }

@@ -16,6 +16,8 @@ data class LinkedDevice(
     val label: String = peer.name,
     /** The user has disconnected it for now, on this device. */
     val isPaused: Boolean = false,
+    /** Nothing has arrived from it for a while. It has probably left the network. */
+    val isQuiet: Boolean = false,
 ) {
     val isConnected: Boolean get() = address != null
 
@@ -51,6 +53,13 @@ data class LinkState(
 
     fun withPaused(ids: Set<String>): LinkState = copy(paused = ids).completed()
 
+    /** [ids] are the devices that have sent nothing for a while. */
+    fun withQuiet(ids: Set<String>): LinkState {
+        fun isQuiet(it: LinkedDevice) = it.isConnected && it.peer.deviceId in ids
+        if (devices.none { it.isQuiet != isQuiet(it) }) return this
+        return copy(devices = devices.map { it.copy(isQuiet = isQuiet(it)) })
+    }
+
     /** Fills in what depends on all devices together. */
     private fun completed() = copy(
         devices = devices.withLabels().map {
@@ -74,7 +83,7 @@ data class LinkState(
         }
         is NodeEvent.Latency -> update(event.deviceId) {
             // A late measurement must not bring a closed connection back.
-            if (it.isConnected) it.copy(latencyMs = event.rttMs.toInt()) else it
+            if (it.isConnected) it.copy(latencyMs = event.rttMs.toInt(), isQuiet = false) else it
         }
         else -> this
     }

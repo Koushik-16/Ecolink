@@ -21,6 +21,7 @@ import com.example.ecolink.core.StreamKind
 import com.example.ecolink.core.StreamOptions
 import com.example.ecolink.streams.StreamKey
 import com.example.ecolink.streams.StreamState
+import com.example.ecolink.ui.isNarrow
 import kotlin.math.roundToInt
 
 /** Longest side in pixels; 0 keeps the size of the source. */
@@ -42,7 +43,7 @@ internal fun StreamOptionsPanel(
     val options = state.options
     fun change(new: StreamOptions) = onChange(state.copy(options = new))
     Column(
-        Modifier.fillMaxWidth().padding(start = 76.dp, end = 16.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().padding(start = if (isNarrow) 16.dp else 76.dp, end = 16.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when (key.kind) {

@@ -124,19 +124,24 @@ fun Item(
     titleOverflow: TextOverflow = TextOverflow.Ellipsis,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    /** In a narrow window it goes below the text instead of squeezing it. */
+    isTrailingWide: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
+    val narrow = isNarrow
+    val gap = if (narrow) 12.dp else 16.dp
+    val below = narrow && isTrailingWide
     Row(
         modifier = (if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .then(modifier).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+            .then(modifier).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = gap, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (leading != null) leading() else if (icon != null) IconBadge(icon)
+        if (leading != null) leading() else if (icon != null) IconBadge(icon, size = if (narrow) 40.dp else 44.dp)
         Column(Modifier.weight(1f)) {
             Text(
                 title, style = MaterialTheme.typography.bodyLarge,
-                maxLines = titleLines, overflow = titleOverflow,
+                maxLines = if (narrow && titleLines > 1) 3 else titleLines, overflow = titleOverflow,
             )
             if (!text.isNullOrEmpty()) {
                 Text(
@@ -144,8 +149,9 @@ fun Item(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (below && trailing != null) Box(Modifier.padding(top = 6.dp)) { trailing() }
         }
-        trailing?.invoke()
+        if (!below) trailing?.invoke()
     }
 }
 

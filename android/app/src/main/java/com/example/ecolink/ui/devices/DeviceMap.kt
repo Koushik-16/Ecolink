@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,8 @@ import com.example.ecolink.link.LinkState
 import com.example.ecolink.link.LinkedDevice
 import com.example.ecolink.ui.IconBadge
 import com.example.ecolink.ui.icon
+import com.example.ecolink.ui.isNarrow
+import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.theme.BrandGradient
 
 /**
@@ -60,10 +63,9 @@ private const val MIDDLE = 0.42f
 /** All devices at a glance: light travels along the links that work now. */
 @Composable
 internal fun DeviceMap(state: LinkState, ownKind: DeviceKind, modifier: Modifier = Modifier) {
-    Column(
-        modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).background(BrandGradient).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
+    val card = modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).background(BrandGradient)
+        .padding(if (isNarrow) 16.dp else 20.dp)
+    val texts: @Composable () -> Unit = {
         val count = state.connectedCount
         Text(
             if (count == 0) stringResource(R.string.map_searching)
@@ -76,8 +78,19 @@ internal fun DeviceMap(state: LinkState, ownKind: DeviceKind, modifier: Modifier
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.85f),
         )
-        // The cards below say the same in words.
-        Links(state.devices, ownKind, Modifier.clearAndSetSemantics {})
+    }
+    // The cards below say the same in words.
+    val links: @Composable () -> Unit = { Links(state.devices, ownKind, Modifier.clearAndSetSemantics {}) }
+    if (isShort) {
+        Row(card, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(2f), Arrangement.spacedBy(2.dp)) { texts() }
+            Box(Modifier.weight(3f)) { links() }
+        }
+    } else {
+        Column(card, Arrangement.spacedBy(2.dp)) {
+            texts()
+            links()
+        }
     }
 }
 

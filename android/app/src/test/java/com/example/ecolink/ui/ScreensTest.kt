@@ -17,6 +17,10 @@ import com.example.ecolink.core.SimInfo
 import com.example.ecolink.core.SoundOutput
 import com.example.ecolink.ui.device.CommandsPanel
 import com.example.ecolink.ui.device.PlayerPanel
+import com.example.ecolink.ui.pairing.CodeState
+import com.example.ecolink.ui.pairing.ShownCode
+import com.example.ecolink.ui.pairing.qrMatrix
+import com.example.ecolink.ui.pairing.toBitmap
 import com.example.ecolink.ui.remote.RemoteContent
 import com.example.ecolink.ui.remote.RemotePage
 import android.app.Application
@@ -35,6 +39,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -115,7 +122,11 @@ private const val TABLET = "w1280dp-h800dp-land-mdpi"
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, sdk = [36], qualifiers = PHONE)
-class ScreensTest {
+open class ScreensTest {
+    /** Where the pictures go, and how large the user wants texts. */
+    protected open val folder = ""
+    protected open val fontScale = 1f
+
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private val now = System.currentTimeMillis()
@@ -124,7 +135,7 @@ class ScreensTest {
     private fun device(id: String, name: String, kind: DeviceKind, status: DeviceStatus?, vararg features: String) =
         LinkedDevice(
             PeerRecord(id, name, kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(), emptyList(), ByteArray(0)),
-            address = status?.let { "192.168.1.5:47800" }, latencyMs = status?.let { 8 }, status = status,
+            address = status?.let { "192.168.1.5:47800" }, latencyMs = status?.let { 125 }, status = status,
             features = features.toSet(),
         )
 
@@ -151,17 +162,23 @@ class ScreensTest {
     }
 
     private fun picture(name: String, dark: Boolean = false, content: @Composable () -> Unit) {
-        rule.setContent { EcolinkTheme(dark, content) }
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                EcolinkTheme(dark, content)
+            }
+        }
         rule.mainClock.autoAdvance = false
         rule.mainClock.advanceTimeBy(500)
-        rule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/$folder$name.png")
+        val problems = layoutProblems(rule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
+        assertEquals("$folder$name", emptyList<String>(), problems)
     }
 
     @Composable
     private fun Devices(devices: List<LinkedDevice>) = DevicesContent(
         LinkState(LinkStatus.Running, devices), DeviceKind.TABLET, SnackbarHostState(), {}, {}, {},
         DeviceActions(), staysOnline = devices.size != 3, onStayOnline = {},
-        progress = if (devices.size == 2) 3 to 0.4f else 0 to 0f,
+        progress = if (devices.size == 2) 3 to 0.4f else 0 to 0f, onPhone = {},
     )
 
     @Test fun devices() = picture("devices") { Devices(listOf(phone, pc, tablet)) }
@@ -260,6 +277,16 @@ class ScreensTest {
     }
 
     @Test fun dialer() = picture("dialer") { Calls(quiet) }
+    @Test fun dialerKeys() = picture("dialer-keys") {
+        Scaffold { insets -> CallScreen(quiet, book, "98", {}, Modifier.fillMaxSize().padding(insets), tools = tools) }
+    }
+    @Test fun code() = picture("code") {
+        Scaffold(topBar = { BackBar("Show code", {}) }) { insets ->
+            Column(Modifier.padding(insets).verticalScroll(rememberScrollState()).pageWidth(480.dp).padding(16.dp)) {
+                ShownCode(CodeState.Shown(qrMatrix("ecolink:" + "A1".repeat(120)).toBitmap().asImageBitmap(), 95))
+            }
+        }
+    }
     @Test @Config(qualifiers = TABLET) fun dialerTablet() = picture("dialer-tablet", dark = true) { Calls(quiet) }
     @Test fun call() = picture("call") { Calls(talking) }
     @Test fun ringing() = picture("ringing", dark = true) {
@@ -308,7 +335,7 @@ class ScreensTest {
 
     @Test fun pcPanels() = picture("pc-panels") {
         Scaffold { insets ->
-            Column(Modifier.padding(insets).padding(16.dp)) {
+            Column(Modifier.padding(insets).verticalScroll(rememberScrollState()).padding(16.dp)) {
                 val outputs = listOf(SoundOutput("1", "Speakers", true), SoundOutput("2", "Headphones", false))
                 SoundPanel(status(80).copy(ringer = "", muted = true, outputs = outputs), setOf("sound_settings"), { _, _ -> })
                 val players = listOf(PlayerInfo("a", "Browser"), PlayerInfo("b", "Music"))
@@ -364,7 +391,8 @@ class ScreensTest {
     }
 
     @Test fun apps() = picture("apps") { AppsContent(apps, {}, {}) }
-    @Test fun viewer() = picture("viewer") { Viewer("T2 Pro 5G", null, true, true, false, {}, {}, {}, {}) }
+    @Test fun viewer() = picture("viewer", dark = true) { Viewer("T2 Pro 5G", null, true, true, false, {}, {}, {}, {}) }
+    @Test fun quiet() = picture("devices-quiet") { Devices(listOf(phone.copy(isQuiet = true))) }
 
     @Test fun setup() = picture("setup") {
         SetupContent(
@@ -380,7 +408,7 @@ class ScreensTest {
 
     @Test fun transfers() = picture("transfers") {
         Scaffold { insets ->
-            Column(Modifier.padding(insets).padding(16.dp)) {
+            Column(Modifier.padding(insets).verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Group(Modifier.padding(bottom = 16.dp)) { ReceiveFolderItem("From my devices", {}, {}) }
                 TransferState.entries.forEachIndexed { index, state ->
                     ListRow(index, TransferState.entries.size) {

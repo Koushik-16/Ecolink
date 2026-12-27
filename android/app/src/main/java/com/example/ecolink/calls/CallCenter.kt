@@ -138,6 +138,17 @@ class CallCenter @Inject constructor(
 
     override fun onStart(node: Node) = permissionsChanged()
 
+    /** What the user allowed when it was last looked at. */
+    @Volatile
+    private var allowed = emptyList<Boolean>()
+
+    private fun readAllowed() =
+        listOf(canCall, isPhoneApp, canCheckNames) + PhoneBook.RECENT_CALLS.map(context::isGranted)
+
+    override fun onCheck() {
+        if (hasPhone && readAllowed() != allowed) permissionsChanged()
+    }
+
     private val _ownBook = MutableStateFlow<PhoneBookInfo?>(null)
 
     /** Contacts and calls of this phone, after [loadOwnBook]. */
@@ -158,6 +169,7 @@ class CallCenter @Inject constructor(
 
     /** Call after the user allowed calls or changed the phone app. */
     fun permissionsChanged() {
+        allowed = readAllowed()
         if (canCall && !isWatching) {
             isWatching = true
             context.registerReceiver(
@@ -168,6 +180,8 @@ class CallCenter @Inject constructor(
         link.refreshAbilities()
         scope.launch {
             if (!isBookWatched) isBookWatched = book.watch(bookObserver)
+            // Also updates the lists that are open here.
+            if (_ownBook.value != null) _ownBook.value = readBook()
             targets().forEach { sendBook(it) }
         }
     }

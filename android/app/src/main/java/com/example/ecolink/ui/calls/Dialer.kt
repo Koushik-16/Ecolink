@@ -30,6 +30,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -66,7 +67,10 @@ import com.example.ecolink.ui.Hint
 import com.example.ecolink.ui.Item
 import com.example.ecolink.ui.ListRow
 import com.example.ecolink.ui.SectionTitle
+import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.shortTime
+import com.example.ecolink.ui.textScale
+import com.example.ecolink.ui.windowHeight
 
 /** What the dialer remembers and can do besides calls. */
 class DialerTools(
@@ -112,7 +116,9 @@ internal fun Dialer(
 ) {
     var text by rememberSaveable(initialNumber) { mutableStateOf(initialNumber) }
     var shown by rememberSaveable { mutableStateOf<String?>(null) }
-    var hasKeys by rememberSaveable { mutableStateOf(true) }
+    // On a small screen the keys would hide the list. A button shows them.
+    val hasRoom = windowHeight / textScale >= 640.dp
+    var hasKeys by rememberSaveable { mutableStateOf(hasRoom || initialNumber.isNotEmpty()) }
     val context = LocalContext.current
     val noNumber = stringResource(R.string.calls_speed_dial_free)
     val pad: @Composable (Boolean) -> Unit = { canHide ->
@@ -133,10 +139,10 @@ internal fun Dialer(
     BoxWithConstraints(modifier) {
         // A tablet has room for both next to each other.
         if (maxWidth >= 700.dp) {
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(if (isShort) 16.dp else 24.dp)) {
                 People(book, text, { shown = it }, onDial, Modifier.weight(1f))
                 Column(
-                    Modifier.width(360.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    Modifier.width(if (isShort) 320.dp else 360.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.Center,
                 ) { pad(false) }
             }
@@ -183,9 +189,17 @@ private fun People(
     Column(modifier) {
         val searching = text.isNotBlank()
         if (!searching) {
-            PrimaryTabRow(tab.ordinal, containerColor = Color.Transparent) {
+            val tabs: @Composable () -> Unit = {
                 for (one in DialerTab.entries) {
                     Tab(tab == one, onClick = { tab = one }, text = { Text(stringResource(one.title), maxLines = 1) })
+                }
+            }
+            BoxWithConstraints {
+                // Otherwise the names would not fit into three equal parts.
+                if (maxWidth / textScale < 370.dp) {
+                    PrimaryScrollableTabRow(tab.ordinal, containerColor = Color.Transparent, edgePadding = 0.dp, tabs = tabs)
+                } else {
+                    PrimaryTabRow(tab.ordinal, containerColor = Color.Transparent, tabs = tabs)
                 }
             }
         }
@@ -279,7 +293,7 @@ private fun Pad(
 ) {
     Column(
         Modifier.widthIn(max = 340.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (isShort) 6.dp else 10.dp),
     ) {
         TextField(
             value = text, onValueChange = onChange, singleLine = true, shape = CircleShape,
@@ -336,12 +350,14 @@ private val LETTERS = mapOf(
 @Composable
 internal fun Keypad(onHold: ((Char) -> Unit)? = null, onKey: (Char) -> Unit) {
     val feedback = LocalHapticFeedback.current
+    val short = isShort
+    val height = (if (short) 40.dp else 52.dp) * textScale.coerceAtMost(1.5f)
     Column(Modifier.widthIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (row in listOf("123", "456", "789", "*0#")) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (key in row) {
                     Surface(
-                        Modifier.weight(1f).height(52.dp).clip(CircleShape).combinedClickable(
+                        Modifier.weight(1f).height(height).clip(CircleShape).combinedClickable(
                             onLongClick = onHold?.let { hold ->
                                 {
                                     feedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -354,7 +370,7 @@ internal fun Keypad(onHold: ((Char) -> Unit)? = null, onKey: (Char) -> Unit) {
                         },
                         shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        val content: @Composable () -> Unit = {
                             Text("$key", style = MaterialTheme.typography.titleLarge)
                             LETTERS[key]?.let {
                                 Text(
@@ -362,6 +378,17 @@ internal fun Keypad(onHold: ((Char) -> Unit)? = null, onKey: (Char) -> Unit) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                        if (short) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) { content() }
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) { content() }
                         }
                     }
                 }

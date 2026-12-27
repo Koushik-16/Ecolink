@@ -31,6 +31,7 @@ import com.example.ecolink.ui.EmptyState
 import com.example.ecolink.ui.device.AppIcon
 import com.example.ecolink.ui.device.deviceViewModel
 import com.example.ecolink.ui.pageWidth
+import com.example.ecolink.ui.textScale
 
 /** All apps of another device. */
 @Composable
@@ -55,7 +56,7 @@ internal fun AppsContent(apps: List<AppInfo>, onOpen: (AppInfo) -> Unit, onClose
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
             if (apps.isEmpty()) EmptyState(R.drawable.ic_apps, R.string.apps_loading)
-            LazyVerticalGrid(GridCells.Adaptive(88.dp), contentPadding = PaddingValues(16.dp)) {
+            LazyVerticalGrid(GridCells.Adaptive(88.dp * textScale), contentPadding = PaddingValues(16.dp)) {
                 items(apps.filter { it.name.contains(search.trim(), ignoreCase = true) }, key = { it.id }) {
                     AppIcon(it) { onOpen(it) }
                 }

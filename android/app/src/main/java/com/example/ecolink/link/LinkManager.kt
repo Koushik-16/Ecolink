@@ -12,6 +12,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import com.example.ecolink.BuildConfig
@@ -28,12 +29,14 @@ import com.example.ecolink.core.PeerRecord
 import com.example.ecolink.wake.WakeAlert
 import com.example.ecolink.wake.WakeRadio
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -90,15 +93,39 @@ class LinkManager @Inject constructor(
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = retryNow()
-        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = retryNow()
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            localNetwork.found(network, properties)
+            chooseNetwork()
+            retryNow()
+        }
 
         override fun onLost(network: Network) {
+            localNetwork.lost(network)
+            chooseNetwork()
             retryNow()
             bluetooth.retryNow()
         }
 
         private fun retryNow() {
             node?.networkChanged()
+        }
+    }
+
+    private val localNetwork = LocalNetwork(connectivity)
+
+    @Volatile
+    private var isRefused = false
+
+    /** Called often, because Android tells apps neither about its own hotspot nor about every change of the default. */
+    private fun chooseNetwork() {
+        val running = node ?: return
+        try {
+            running.useNetwork(localNetwork.choose()?.networkHandle?.toULong())
+            isRefused = false
+        } catch (e: CoreException) {
+            // For example a VPN that forbids it. The next round tries again.
+            if (!isRefused) Log.w(TAG, "The local network cannot be chosen: ${e.message}")
+            isRefused = true
         }
     }
 
@@ -131,10 +158,37 @@ class LinkManager @Inject constructor(
     init {
         // One consumer keeps events in order and off the core's own threads.
         scope.launch { for (event in events) handle(event) }
+        scope.launch { watch() }
         scope.launch { background.watch(onThawed = { node?.networkChanged() }) }
         scope.launch {
             state.map { it.isSearching }.distinctUntilChanged().collect { searching ->
                 if (searching) multicastLock.acquire() else multicastLock.release()
+            }
+        }
+    }
+
+    /** When each device was last heard of. */
+    private val heard = ConcurrentHashMap<String, Long>()
+
+    /** Notices what nobody announces: devices that went away silently, permissions and free storage. */
+    private suspend fun watch() {
+        var round = 0
+        while (true) {
+            delay(WATCH_MS)
+            if (node == null) continue
+            // This clock stands still while the device sleeps, and nothing can arrive then.
+            val now = SystemClock.uptimeMillis()
+            val quiet = heard.filterValues { now - it > QUIET_MS }.keys
+            _state.update { it.withQuiet(quiet) }
+            chooseNetwork()
+            if (++round % CHECK_ROUNDS != 0) continue
+            ownStatus.refresh()
+            for (feature in features.get()) {
+                try {
+                    feature.onCheck()
+                } catch (e: Exception) {
+                    Log.e(TAG, "${feature.javaClass.simpleName} could not be checked", e)
+                }
             }
         }
     }
@@ -160,6 +214,7 @@ class LinkManager @Inject constructor(
                 node = null
                 bluetooth.stop()
                 connectivity.unregisterNetworkCallback(networkCallback)
+                localNetwork.clear()
                 ownStatus.stop()
                 context.unregisterReceiver(bluetoothReceiver)
                 context.unregisterReceiver(screenReceiver)
@@ -267,6 +322,12 @@ class LinkManager @Inject constructor(
     }
 
     private fun handle(event: NodeEvent) {
+        when (event) {
+            is NodeEvent.SessionUp -> heard[event.deviceId] = SystemClock.uptimeMillis()
+            is NodeEvent.Latency -> heard[event.deviceId] = SystemClock.uptimeMillis()
+            is NodeEvent.SessionDown -> heard -= event.deviceId
+            else -> Unit
+        }
         val before = _state.value.devices.map { it.peer }
         _state.update { it.after(event) }
         if (event is NodeEvent.Paired || event is NodeEvent.PeerRemoved) store.paused = _state.value.paused
@@ -359,6 +420,11 @@ class LinkManager @Inject constructor(
     private companion object {
         const val TAG = "LinkManager"
         const val TABLET_WIDTH_DP = 600
+        const val WATCH_MS = 3_000L
+
+        /** Devices send something every 4 seconds, and the core reports it every 3 seconds. */
+        const val QUIET_MS = 12_000L
+        const val CHECK_ROUNDS = 5
         val PORT: UShort = 47800u
     }
 }

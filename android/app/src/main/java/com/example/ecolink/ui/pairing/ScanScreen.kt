@@ -16,6 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -59,6 +62,8 @@ import com.example.ecolink.core.OfferPreview
 import com.example.ecolink.core.inspectCode
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.ui.BackBar
+import com.example.ecolink.ui.isShort
+import com.example.ecolink.ui.live
 import com.example.ecolink.ui.EmptyState
 import com.example.ecolink.ui.explanation
 import com.example.ecolink.ui.setup.isGranted
@@ -133,17 +138,14 @@ fun ScanScreen(onClose: () -> Unit, model: ScanViewModel = hiltViewModel()) {
     LaunchedEffect(state) { if (state == ScanState.Done) onClose() }
 
     val context = LocalContext.current
-    var hasCamera by remember { mutableStateOf(context.isGranted(Manifest.permission.CAMERA)) }
-    val askCamera = rememberPermissionRequest(Manifest.permission.CAMERA) { hasCamera = it }
+    val hasCamera = live { context.isGranted(Manifest.permission.CAMERA) }
+    val askCamera = rememberPermissionRequest(Manifest.permission.CAMERA) {}
     var pasting by remember { mutableStateOf(false) }
 
     Scaffold(topBar = { BackBar(stringResource(R.string.scan_title), onClose) }) { insets ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(insets),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        val camera: @Composable (Modifier) -> Unit = { size ->
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)
+                modifier = size.padding(horizontal = 16.dp)
                     .clip(MaterialTheme.shapes.extraLarge)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
@@ -168,6 +170,8 @@ fun ScanScreen(onClose: () -> Unit, model: ScanViewModel = hiltViewModel()) {
                     }
                 }
             }
+        }
+        val texts: @Composable () -> Unit = {
             val error = (state as? ScanState.Scanning)?.error
             Text(
                 text = stringResource(error ?: R.string.scan_hint),
@@ -181,6 +185,17 @@ fun ScanScreen(onClose: () -> Unit, model: ScanViewModel = hiltViewModel()) {
             )
             TextButton(onClick = { pasting = true }, modifier = Modifier.padding(8.dp)) {
                 Text(stringResource(R.string.scan_type))
+            }
+        }
+        if (isShort) {
+            Row(Modifier.fillMaxSize().padding(insets).padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                camera(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.width(260.dp), horizontalAlignment = Alignment.CenterHorizontally) { texts() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(insets), horizontalAlignment = Alignment.CenterHorizontally) {
+                camera(Modifier.weight(1f).fillMaxWidth())
+                texts()
             }
         }
     }

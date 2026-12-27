@@ -1,13 +1,5 @@
 package com.example.ecolink.ui.device
 
-import androidx.compose.runtime.LaunchedEffect
-import com.example.ecolink.files.progress
-import com.example.ecolink.link.WakeProgress
-import com.example.ecolink.link.SoundSettings
-import com.example.ecolink.files.SyncedFolder
-import com.example.ecolink.files.FolderSync
-import com.example.ecolink.core.AppInfo
-import com.example.ecolink.apps.AppCenter
 import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,17 +38,24 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.ecolink.R
+import com.example.ecolink.apps.AppCenter
 import com.example.ecolink.calls.CallCenter
 import com.example.ecolink.clipboard.ClipboardSync
+import com.example.ecolink.core.AppInfo
+import com.example.ecolink.core.CommandInfo
 import com.example.ecolink.core.CoreException
+import com.example.ecolink.core.PointerInput
 import com.example.ecolink.core.StreamKind
+import com.example.ecolink.files.FolderSync
 import com.example.ecolink.files.NewPhotos
+import com.example.ecolink.files.SyncedFolder
 import com.example.ecolink.files.TransferCenter
+import com.example.ecolink.files.progress
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkedDevice
+import com.example.ecolink.link.SoundSettings
+import com.example.ecolink.link.WakeProgress
 import com.example.ecolink.notifications.Player
-import com.example.ecolink.core.CommandInfo
-import com.example.ecolink.core.PointerInput
 import com.example.ecolink.remote.DeviceAlerts
 import com.example.ecolink.remote.PcRemote
 import com.example.ecolink.streams.HeadphoneSwitch
@@ -282,9 +283,9 @@ class DevicePages(
     val onTransfers: () -> Unit,
 )
 
-/** The list of controls for one device, used in its menu and on its page. */
+/** The list of controls for one device, used in its menu and on its page; in two columns if it [isWide]. */
 @Composable
-fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePages) {
+fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePages, isWide: Boolean = false) {
     val controls by model.controls.collectAsStateWithLifecycle(emptyList())
     val nowPlaying by model.nowPlaying.collectAsStateWithLifecycle(null)
     val pickFiles = rememberLauncherForActivityResult(
@@ -326,14 +327,15 @@ fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePa
             else -> model.toggle(state)
         }
     }
-    Column(Modifier.fillMaxWidth()) {
-        if (!device.isConnected) Hint(if (device.isPaused) R.string.control_paused else R.string.control_offline)
+    val first: @Composable () -> Unit = {
         ControlTiles(controls.filter { it.control.group == ControlGroup.Use }, onClick)
         if (apps.isNotEmpty()) AppStrip(apps, model::mirror) { pages.onApps(id) }
         device.status?.let { SoundPanel(it, device.features, model::setSound) }
         HeadphonesPanel(device, model.headphones) { model.shareSound() }
         nowPlaying?.let { Group(Modifier.padding(top = 16.dp)) { PlayerPanel(it, model::play, model::choosePlayer) } }
         if ("commands" in device.features) CommandsPanel(commands, model::run)
+    }
+    val second: @Composable () -> Unit = {
         if (progress.first > 0) {
             Group(Modifier.padding(top = 16.dp)) { Progress(progress.first, progress.second, pages.onTransfers) }
         }
@@ -341,6 +343,24 @@ fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePa
             SyncedFolders(folders, model::syncNow, model::stopSync) { pages.onBrowse(id) }
         }
         ControlGroups(controls.filter { it.control.group != ControlGroup.Use }, model::change, onClick)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        if (!device.isConnected) Hint(if (device.isPaused) R.string.control_paused else R.string.control_offline)
+        Columns(isWide, first, second)
+    }
+}
+
+/** Both parts next to each other, or one after the other. */
+@Composable
+internal fun Columns(isWide: Boolean, first: @Composable () -> Unit, second: @Composable () -> Unit) {
+    if (isWide) {
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.weight(1f)) { first() }
+            Column(Modifier.weight(1f)) { second() }
+        }
+    } else {
+        first()
+        second()
     }
 }
 

@@ -45,11 +45,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.ecolink.R
 import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.IconBadge
 import com.example.ecolink.ui.Item
+import com.example.ecolink.ui.live
 import com.example.ecolink.ui.pageWidth
 import com.example.ecolink.ui.theme.BrandAccent
 import com.example.ecolink.wake.WakeRadio
@@ -101,26 +101,17 @@ fun SetupScreen(onBattery: () -> Unit, onDone: () -> Unit) {
     fun ignoresBattery() = activity.getSystemService(PowerManager::class.java)
         .isIgnoringBatteryOptimizations(activity.packageName)
 
-    var network by remember { mutableStateOf(activity.canUseLocalNetwork()) }
-    var notifications by remember {
-        mutableStateOf(activity.isGranted(Manifest.permission.POST_NOTIFICATIONS))
-    }
-    var bluetooth by remember { mutableStateOf(WakeRadio.PERMISSIONS.all(activity::isGranted)) }
-    var battery by remember { mutableStateOf(ignoresBattery()) }
-    // The user can also change these in the system settings and come back.
-    LifecycleResumeEffect(Unit) {
-        network = activity.canUseLocalNetwork()
-        notifications = activity.isGranted(Manifest.permission.POST_NOTIFICATIONS)
-        bluetooth = WakeRadio.PERMISSIONS.all(activity::isGranted)
-        battery = ignoresBattery()
-        onPauseOrDispose {}
-    }
+    // The user can also change these in the system settings.
+    val network = live { activity.canUseLocalNetwork() }
+    val notifications = live { activity.isGranted(Manifest.permission.POST_NOTIFICATIONS) }
+    val bluetooth = live { WakeRadio.PERMISSIONS.all(activity::isGranted) }
+    val battery = live { ignoresBattery() }
     val askNetwork =
-        rememberPermissionRequest(Manifest.permission.ACCESS_LOCAL_NETWORK) { network = it }
+        rememberPermissionRequest(Manifest.permission.ACCESS_LOCAL_NETWORK) {}
     val askNotifications =
-        rememberPermissionRequest(Manifest.permission.POST_NOTIFICATIONS) { notifications = it }
+        rememberPermissionRequest(Manifest.permission.POST_NOTIFICATIONS) {}
     val askBluetooth =
-        rememberPermissionRequest(*WakeRadio.PERMISSIONS.toTypedArray()) { bluetooth = it }
+        rememberPermissionRequest(*WakeRadio.PERMISSIONS.toTypedArray()) {}
 
     SetupContent(
         listOf(
@@ -199,7 +190,7 @@ internal fun Step(
 ) {
     val colors = MaterialTheme.colorScheme
     Item(
-        title, text = text,
+        title, text = text, isTrailingWide = !done,
         leading = {
             IconBadge(
                 icon, container = if (done) colors.tertiaryContainer else colors.secondaryContainer,

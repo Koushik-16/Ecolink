@@ -128,7 +128,8 @@ class OwnStatus @Inject constructor(@ApplicationContext private val context: Con
         return DeviceStatus(
             batteryPercent = if (level >= 0 && scale > 0) (level * 100 / scale).toUInt() else null,
             charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0,
-            storageFree = storage.availableBytes.toULong(),
+            // Rounded, because it changes all the time and every change is sent.
+            storageFree = (storage.availableBytes / STORAGE_STEP * STORAGE_STEP).toULong(),
             storageTotal = storage.totalBytes.toULong(),
             headphones = headphones?.productName?.toString().orEmpty(),
             features = features(),
@@ -168,6 +169,8 @@ class OwnStatus @Inject constructor(@ApplicationContext private val context: Con
     }
 
     private companion object {
+        const val STORAGE_STEP = 100_000_000L
+
         // Not part of the public API, but sent by every version of Android.
         const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
     }

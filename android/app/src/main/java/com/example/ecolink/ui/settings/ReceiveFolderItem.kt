@@ -42,7 +42,7 @@ internal fun ReceiveFolderItem(folder: ReceiveFolder) {
 internal fun ReceiveFolderItem(name: String?, onChange: () -> Unit, onReset: () -> Unit) {
     Item(
         stringResource(R.string.receive_title), text = name ?: stringResource(R.string.receive_default),
-        icon = R.drawable.ic_download, onClick = onChange,
+        icon = R.drawable.ic_download, onClick = onChange, isTrailingWide = true,
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (name != null) {

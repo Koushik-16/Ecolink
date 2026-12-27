@@ -32,6 +32,9 @@ interface Feature {
     /** Called every time the link starts, before any event. */
     fun onStart(node: Node) {}
 
+    /** Called every few seconds. Finds changes that Android does not announce, such as permissions. */
+    fun onCheck() {}
+
     /** Called for one event after the other in the background. Must not wait for anything. */
     fun onEvent(event: NodeEvent) {}
 }
