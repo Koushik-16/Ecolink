@@ -1,7 +1,6 @@
 package com.example.ecolink.ui.device
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -61,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ecolink.R
 import com.example.ecolink.core.AppInfo
 import com.example.ecolink.core.DeviceStatus
+import com.example.ecolink.decodePicture
 import com.example.ecolink.files.SyncProgress
 import com.example.ecolink.files.SyncedFolder
 import com.example.ecolink.link.LinkedDevice
@@ -141,7 +141,7 @@ internal fun AppStrip(apps: List<AppInfo>, onOpen: (AppInfo) -> Unit, onAll: () 
 @Composable
 internal fun AppIcon(app: AppInfo, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val picture = remember(app.id) {
-        BitmapFactory.decodeByteArray(app.iconPng, 0, app.iconPng.size)?.asImageBitmap()
+        decodePicture(app.iconPng, 192)?.asImageBitmap()
     }
     Column(
         modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(6.dp),

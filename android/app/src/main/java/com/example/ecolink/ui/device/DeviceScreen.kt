@@ -48,6 +48,7 @@ import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.IconBadge
 import com.example.ecolink.ui.Item
 import com.example.ecolink.ui.devices.ConnectionLine
+import com.example.ecolink.ui.devices.DeviceHelp
 import com.example.ecolink.ui.icon
 import com.example.ecolink.ui.isNarrow
 import com.example.ecolink.ui.pageWidth
@@ -86,6 +87,7 @@ fun DeviceScreen(id: String, pages: DevicePages, onClose: () -> Unit) {
                 .padding(16.dp),
         ) {
             DeviceHeader(shown)
+            DeviceHelp(shown, onCall = model::call, onTurnOn = model::turnOn, Modifier.padding(top = 16.dp))
             DeviceControls(shown, model, pages, isWide)
             Group(Modifier.padding(top = 20.dp)) {
                 Item(

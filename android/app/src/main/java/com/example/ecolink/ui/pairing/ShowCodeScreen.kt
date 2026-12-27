@@ -2,6 +2,8 @@ package com.example.ecolink.ui.pairing
 
 import android.os.SystemClock
 import android.text.format.DateUtils
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -121,6 +124,12 @@ class ShowCodeViewModel @Inject constructor(private val link: LinkManager) : Vie
 fun ShowCodeScreen(onClose: () -> Unit, model: ShowCodeViewModel = hiltViewModel()) {
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(state) { if (state == CodeState.Paired) onClose() }
+    // Whoever sees the code can pair, so it stays out of screenshots, recordings and mirrored screens.
+    val window = LocalActivity.current?.window
+    DisposableEffect(window) {
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
 
     Scaffold(topBar = { BackBar(stringResource(R.string.show_title), onClose) }) { insets ->
         Column(

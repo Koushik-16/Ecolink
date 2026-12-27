@@ -33,18 +33,21 @@ class LocalNetwork(private val connectivity: ConnectivityManager) {
         if (all.isEmpty()) return null
         return chooseNetwork(all, connectivity.activeNetwork, ownInterfaces())
     }
-
-    /** Interfaces with an address of a local network. That includes the hotspot of this device. */
-    private fun ownInterfaces(): Set<String> = try {
-        NetworkInterface.getNetworkInterfaces()?.asSequence().orEmpty()
-            .filter { one ->
-                one.isUp && one.inetAddresses.asSequence().any { it is Inet4Address && it.isSiteLocalAddress }
-            }
-            .map { it.name }.toSet()
-    } catch (_: SocketException) {
-        emptySet()
-    }
 }
+
+/** Interfaces with an address of a local network. That includes the hotspot of this device. */
+private fun ownInterfaces(): Set<String> = try {
+    NetworkInterface.getNetworkInterfaces()?.asSequence().orEmpty()
+        .filter { one ->
+            one.isUp && one.inetAddresses.asSequence().any { it is Inet4Address && it.isSiteLocalAddress }
+        }
+        .map { it.name }.toSet()
+} catch (_: SocketException) {
+    emptySet()
+}
+
+/** Whether this device is in any network where others can be: a Wi-Fi, a cable or its own hotspot. */
+internal fun hasLocalNetwork(): Boolean = ownInterfaces().any { name -> NOT_LOCAL.none(name::startsWith) }
 
 /** Mobile data and VPNs. Nobody else is in them. */
 private val NOT_LOCAL = listOf("rmnet", "ccmni", "v4-", "tun", "ppp", "dummy", "ipsec", "wg")

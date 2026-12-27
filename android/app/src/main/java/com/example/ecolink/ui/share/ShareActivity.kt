@@ -102,7 +102,10 @@ class ShareActivity : ComponentActivity() {
         getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
     } else {
         listOfNotNull(getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
-    }.filter { it.scheme == "content" } // Never this app's own private files.
+    }.filter {
+        // Never this app's own private files.
+        it.scheme == "content" && it.authority.orEmpty().substringAfterLast('@') != "$packageName.files"
+    }
 
     private companion object {
         /** A shared web page. Text with more than the address goes to the clipboard. */

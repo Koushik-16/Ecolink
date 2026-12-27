@@ -70,5 +70,6 @@ abstract class FeatureModule {
     @Binds @IntoSet abstract fun soundSettings(feature: SoundSettings): Feature
     @Binds @IntoSet abstract fun folderSync(feature: FolderSync): Feature
     @Binds @IntoSet abstract fun pcRemote(feature: PcRemote): Feature
+    @Binds @IntoSet abstract fun problems(feature: ProblemFinder): Feature
     @Binds @IntoSet abstract fun alerts(feature: DeviceAlerts): Feature
 }

@@ -166,7 +166,8 @@ class SmsCenter @Inject constructor(
     val sims = _sims.asStateFlow()
 
     private fun received(deviceId: String, list: SmsThreads) {
-        val threads = list.threads
+        // Lists on the screen need different ids, whatever another device sends.
+        val threads = list.threads.distinctBy { it.id }
         _sims.update { it + (deviceId to list.sims) }
         val before = others.value[deviceId]
         _others.update { it + (deviceId to threads) }

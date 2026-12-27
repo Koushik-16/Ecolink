@@ -88,6 +88,8 @@ import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkState
 import com.example.ecolink.link.LinkStatus
 import com.example.ecolink.link.LinkedDevice
+import com.example.ecolink.link.Problem
+import com.example.ecolink.link.ProblemFinder
 import com.example.ecolink.link.WakeProgress
 import com.example.ecolink.streams.StreamCenter
 import com.example.ecolink.ui.Dot
@@ -110,7 +112,10 @@ import com.example.ecolink.ui.theme.BrandGradient
 import com.example.ecolink.wake.WakeRadio
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -125,13 +130,21 @@ class DevicesViewModel @Inject constructor(
     private val streams: StreamCenter,
     private val calls: CallCenter,
     val background: Background,
+    val problems: ProblemFinder,
 ) : ViewModel() {
     val state = link.state
     val ownKind get() = link.ownKind
     val progress = transfers.transfers.map { it.progress() }
+    internal val traffic = combine(transfers.transfers, streams.running, streams.pictures) { files, running, pictures ->
+        trafficOf(files, running.keys + pictures.keys)
+    }.distinctUntilChanged()
 
     fun canCall(state: LinkState) =
         calls.hasPhone || state.devices.any { it.isConnected && "calls" in it.features }
+
+    fun checkProblems() {
+        viewModelScope.launch(Dispatchers.IO) { problems.check() }
+    }
 
     fun permissionsChanged() {
         link.listenForCalls()
@@ -214,10 +227,11 @@ fun DevicesScreen(
         }
     }
     val progress by model.progress.collectAsStateWithLifecycle(0 to 0f)
-    val wasFrozen by model.background.wasFrozen.collectAsStateWithLifecycle()
-    var allowed by remember { mutableStateOf(true) }
+    val traffic by model.traffic.collectAsStateWithLifecycle(emptyMap())
+    val problems by model.problems.problems.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
-        allowed = model.background.isAllowed
+        // The user may come back from the page that solves one.
+        model.checkProblems()
         onPauseOrDispose {}
     }
     val context = LocalContext.current
@@ -253,8 +267,9 @@ fun DevicesScreen(
     )
     DevicesContent(
         state, model.ownKind, messages, onScan, onShowCode, onOpen, actions,
-        // Allowed but frozen all the same: some brands have a second switch.
-        staysOnline = allowed && !wasFrozen, onStayOnline = { model.background.ask(context) }, progress = progress,
+        problems, onHide = model.problems::hide, onFix = rememberFix { model.background.ask(context) },
+        progress = progress,
+        traffic = traffic,
         onPhone = { context.startActivity(CallActivity.dialer(context)) }.takeIf { model.canCall(state) },
     )
     val device = state.devices.find { it.peer.deviceId == controlled }
@@ -348,9 +363,11 @@ internal fun DevicesContent(
     onShowCode: () -> Unit,
     onOpen: (Page) -> Unit,
     actions: DeviceActions,
-    staysOnline: Boolean,
-    onStayOnline: () -> Unit,
+    problems: List<Problem> = emptyList(),
+    onHide: (Problem) -> Unit = {},
+    onFix: (Problem) -> Unit = {},
     progress: Pair<Int, Float> = 0 to 0f,
+    traffic: Map<String, Traffic> = emptyMap(),
     /** Opens the phone app, if this device or a connected one can call. */
     onPhone: (() -> Unit)? = null,
 ) {
@@ -421,15 +438,13 @@ internal fun DevicesContent(
             val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
             when {
                 state.status == LinkStatus.Failed -> item(span = whole) {
-                    Notice(R.string.devices_failed_title, R.string.devices_failed, null) {}
+                    Notice(stringResource(R.string.devices_failed_title), stringResource(R.string.devices_failed), null)
                 }
                 state.devices.isEmpty() -> item(span = whole) { Welcome(onScan, onShowCode) }
-                else -> item(span = whole) { DeviceMap(state, ownKind) }
+                else -> item(span = whole) { DeviceMap(state, ownKind, traffic = traffic) }
             }
-            if (!staysOnline && state.devices.isNotEmpty()) {
-                item(span = whole) {
-                    Notice(R.string.background_title, R.string.background_text, R.string.background_fix, onStayOnline)
-                }
+            items(problems, key = { it.name }, span = { GridItemSpan(maxLineSpan) }) { problem ->
+                ProblemNotice(problem, onHide = { onHide(problem) }, onFix = { onFix(problem) })
             }
             if (progress.first > 0) {
                 item(span = whole) {
@@ -526,26 +541,6 @@ private fun AddDevice(onScan: () -> Unit, onShowCode: () -> Unit, onDismiss: () 
                 onShowCode()
             },
         )
-    }
-}
-
-/** A problem and, if there is one, the button that solves it. */
-@Composable
-private fun Notice(@StringRes title: Int, @StringRes text: Int, @StringRes button: Int?, onClick: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.large) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(text), style = MaterialTheme.typography.bodyMedium)
-            if (button != null) {
-                Button(
-                    onClick = onClick, modifier = Modifier.padding(top = 6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) { Text(stringResource(button)) }
-            }
-        }
     }
 }
 

@@ -38,6 +38,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.example.ecolink.R
+import com.example.ecolink.Settings
 import com.example.ecolink.apps.AppCenter
 import com.example.ecolink.calls.CallCenter
 import com.example.ecolink.clipboard.ClipboardSync
@@ -53,6 +54,7 @@ import com.example.ecolink.files.TransferCenter
 import com.example.ecolink.files.progress
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkedDevice
+import com.example.ecolink.link.Part
 import com.example.ecolink.link.SoundSettings
 import com.example.ecolink.link.WakeProgress
 import com.example.ecolink.notifications.Player
@@ -96,6 +98,7 @@ class DeviceViewModel @AssistedInject constructor(
     private val sync: FolderSync,
     private val remote: PcRemote,
     private val alerts: DeviceAlerts,
+    private val settings: Settings,
     val headphones: HeadphoneSwitch,
 ) : ViewModel() {
     @AssistedFactory
@@ -148,6 +151,26 @@ class DeviceViewModel @AssistedInject constructor(
 
     fun syncNow() = sync.syncNow(id)
     fun stopSync(folder: SyncedFolder) = sync.remove(folder)
+
+    /** Calls a device that is not connected, also over Bluetooth if it sleeps. */
+    fun call() {
+        viewModelScope.launch {
+            val progress = try {
+                link.wake(id)
+            } catch (_: CoreException) {
+                return@launch
+            }
+            newMessages.trySend(
+                when (progress) {
+                    WakeProgress.Connected -> R.string.help_connected
+                    WakeProgress.Calling -> R.string.control_calling
+                    WakeProgress.BluetoothUnavailable -> R.string.control_no_bluetooth
+                }
+            )
+        }
+    }
+
+    fun turnOn(parts: Set<Part>) = settings.update { it.copy(off = it.off - parts) }
 
     fun ring() {
         viewModelScope.launch {

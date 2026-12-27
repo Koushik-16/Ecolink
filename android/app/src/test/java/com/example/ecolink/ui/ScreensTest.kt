@@ -1,7 +1,9 @@
 package com.example.ecolink.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.test.performScrollTo
 import com.example.ecolink.link.Part
+import com.example.ecolink.link.Problem
 import com.example.ecolink.link.withLabels
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.hasText
@@ -25,6 +27,10 @@ import com.example.ecolink.core.SimInfo
 import com.example.ecolink.core.SoundOutput
 import com.example.ecolink.ui.device.CommandsPanel
 import com.example.ecolink.ui.device.PlayerPanel
+import com.example.ecolink.ui.devices.DeviceHelp
+import com.example.ecolink.ui.devices.DeviceMap
+import com.example.ecolink.ui.devices.ProblemNotice
+import com.example.ecolink.ui.devices.Traffic
 import com.example.ecolink.ui.pairing.CodeState
 import com.example.ecolink.ui.pairing.ShownCode
 import com.example.ecolink.ui.pairing.qrMatrix
@@ -186,7 +192,7 @@ open class ScreensTest {
     @Composable
     private fun Devices(devices: List<LinkedDevice>) = DevicesContent(
         LinkState(LinkStatus.Running, devices), DeviceKind.TABLET, SnackbarHostState(), {}, {}, {},
-        DeviceActions(), staysOnline = devices.size != 3, onStayOnline = {},
+        DeviceActions(), if (devices.size == 3) listOf(Problem.StopsWhenLocked, Problem.BluetoothOff) else emptyList(),
         progress = if (devices.size == 2) 3 to 0.4f else 0 to 0f, onPhone = {},
     )
 
@@ -458,6 +464,44 @@ open class ScreensTest {
     @Test fun through() = picture("devices-through") {
         val slow = phone.copy(peer = phone.peer.copy(deviceId = "slow"), address = "bluetooth:c", through = "Study PC")
         Devices(listOf(phone.copy(address = "relay:c", through = "Study PC"), slow, pc))
+    }
+
+    @Test fun mapThrough() = picture("map-through") {
+        val far = phone.copy(address = "relay:${pc.peer.deviceId}", through = "Study PC")
+        Maps(
+            LinkState(LinkStatus.Running, listOf(far, pc)) to mapOf(far.peer.deviceId to Traffic(sends = true)),
+            LinkState(LinkStatus.Running, listOf(phone.copy(address = "bluetooth"))) to emptyMap(),
+            LinkState(LinkStatus.Running, listOf(phone)) to mapOf(phone.peer.deviceId to Traffic(true, true)),
+        )
+    }
+
+    @Test fun mapGroups() = picture("map-groups") {
+        val far = phone.copy(address = "bluetooth:${pc.peer.deviceId}", through = "Study PC")
+        val third = phone.copy(peer = phone.peer.copy(deviceId = "third", name = "Old phone"), address = null)
+        Maps(
+            LinkState(LinkStatus.Running, listOf(far, pc, tablet)) to mapOf(far.peer.deviceId to Traffic(receives = true)),
+            LinkState(LinkStatus.Running, listOf(far, pc, tablet.copy(address = "relay:${pc.peer.deviceId}"), third)) to emptyMap(),
+        )
+    }
+
+    @Composable
+    private fun Maps(vararg maps: Pair<LinkState, Map<String, Traffic>>) = Column(
+        Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp),
+    ) { for ((state, traffic) in maps) DeviceMap(state, DeviceKind.TABLET, traffic = traffic) }
+
+    @Test fun problems() = picture("problems") {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+            for (problem in Problem.entries) ProblemNotice(problem, {}, {})
+        }
+    }
+
+    @Test fun help() = picture("help") {
+        val off = phone.copy(off = setOf(Part.Files, Part.Camera, Part.Messages))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+            for (device in listOf(phone.copy(address = null), phone.copy(address = "bluetooth"), phone.copy(latencyMs = 900), off)) {
+                DeviceHelp(device, {}, {})
+            }
+        }
     }
 
     @Test fun setup() = picture("setup") {

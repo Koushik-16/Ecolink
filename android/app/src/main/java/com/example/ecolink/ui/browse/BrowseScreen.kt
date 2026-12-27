@@ -1,7 +1,6 @@
 package com.example.ecolink.ui.browse
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -56,6 +55,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.ecolink.R
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.FileEntry
+import com.example.ecolink.decodePicture
 import com.example.ecolink.files.FolderSync
 import com.example.ecolink.files.SyncedFolder
 import com.example.ecolink.link.LinkManager
@@ -150,7 +150,7 @@ class BrowseViewModel @Inject constructor(
     suspend fun thumbnail(file: FileEntry): Bitmap? = try {
         link.withNode { node ->
             val data = node.thumbnail(deviceId, file.id, 320u)
-            BitmapFactory.decodeByteArray(data, 0, data.size)
+            decodePicture(data, 320)
         }
     } catch (_: CoreException) {
         null
@@ -165,7 +165,9 @@ class BrowseViewModel @Inject constructor(
             try {
                 val folder = path.lastOrNull()?.first.orEmpty()
                 val page = link.withNode { it.browseFolder(deviceId, folder, known.size.toUInt(), PAGE) }
-                _state.value = BrowseState(path, known + page.entries, page.hasMore, loading = false)
+                // The list needs different ids, also if a file has moved to the next page meanwhile.
+                val all = (known + page.entries).distinctBy { it.id }
+                _state.value = BrowseState(path, all, page.hasMore && all.size > known.size, loading = false)
             } catch (_: CoreException) {
                 _state.update { it.copy(loading = false, failed = true) }
             }

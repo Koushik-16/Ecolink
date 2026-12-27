@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import com.example.ecolink.MainActivity
 import com.example.ecolink.R
 import com.example.ecolink.core.CaptureRequest
@@ -19,6 +18,7 @@ import com.example.ecolink.core.Node
 import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.core.NotificationInfo
 import com.example.ecolink.core.NotificationInput
+import com.example.ecolink.decodePicture
 import com.example.ecolink.link.Feature
 import com.example.ecolink.link.Front
 import com.example.ecolink.link.LinkManager
@@ -147,7 +147,7 @@ class DeviceAlerts @Inject constructor(
                 .putExtra(DEVICE, deviceId).putExtra(KEY, info.key),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val icon = BitmapFactory.decodeByteArray(info.iconPng, 0, info.iconPng.size)
+        val icon = decodePicture(info.iconPng, 192)
         val text = info.text.take(MAX_TEXT)
         notify(
             tag(deviceId, info.key), builder(PC, R.string.alerts_pc_channel)

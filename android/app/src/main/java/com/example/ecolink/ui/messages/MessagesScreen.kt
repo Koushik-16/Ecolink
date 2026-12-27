@@ -1,7 +1,6 @@
 package com.example.ecolink.ui.messages
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -66,6 +65,7 @@ import com.example.ecolink.core.SmsAttachment
 import com.example.ecolink.core.SmsMessage
 import com.example.ecolink.core.SmsPage
 import com.example.ecolink.core.SmsThread
+import com.example.ecolink.decodePicture
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.sms.SmsCenter
 import com.example.ecolink.ui.BackBar
@@ -178,7 +178,7 @@ class MessagesViewModel @Inject constructor(
             try {
                 link.withNode { node ->
                     val data = node.thumbnail(deviceId, id, 640u)
-                    BitmapFactory.decodeByteArray(data, 0, data.size)
+                    decodePicture(data, 640)
                 }
             } catch (_: CoreException) {
                 null

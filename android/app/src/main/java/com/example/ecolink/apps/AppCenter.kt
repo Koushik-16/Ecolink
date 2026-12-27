@@ -55,7 +55,9 @@ class AppCenter @Inject constructor(
                 is FeatureMessage.AppsRequest -> scope.launch {
                     link.send(event.deviceId, FeatureMessage.AppList(AppList(ownApps())))
                 }
-                is FeatureMessage.AppList -> _others.update { it + (event.deviceId to message.v1.apps) }
+                is FeatureMessage.AppList -> _others.update { all ->
+                    all + (event.deviceId to message.v1.apps.distinctBy { it.id })
+                }
                 is FeatureMessage.OpenApp -> openHere(event.deviceId, message.v1.id)
                 is FeatureMessage.OpenLink -> openLinkHere(event.deviceId, message.v1)
                 else -> Unit

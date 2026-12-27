@@ -1,6 +1,5 @@
 package com.example.ecolink.ui.device
 
-import android.graphics.BitmapFactory
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -38,13 +37,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ecolink.R
 import com.example.ecolink.core.NowPlayingInfo
+import com.example.ecolink.decodePicture
 import kotlinx.coroutines.delay
 
 /** What plays on the other device, with everything needed to control it. */
 @Composable
 internal fun PlayerPanel(info: NowPlayingInfo, onAction: (String, Long) -> Unit, onChoose: (String) -> Unit = {}) {
     val artwork = remember(info.artworkJpeg) {
-        BitmapFactory.decodeByteArray(info.artworkJpeg, 0, info.artworkJpeg.size)?.asImageBitmap()
+        decodePicture(info.artworkJpeg, 640)?.asImageBitmap()
     }
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         if (info.players.size > 1) {

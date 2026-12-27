@@ -144,8 +144,11 @@ class FolderSync @Inject constructor(
     private suspend fun outdated(folder: SyncedFolder): List<Wanted> {
         val result = mutableListOf<Wanted>()
         val waiting = ArrayDeque(listOf(folder.folderId to target(folder)))
-        while (waiting.isNotEmpty() && result.size < MAX_FILES) {
+        // A folder may lead back to itself.
+        val seen = mutableSetOf<String>()
+        while (waiting.isNotEmpty() && result.size < MAX_FILES && seen.size < MAX_FILES) {
             val (id, place) = waiting.removeFirst()
+            if (!seen.add(id)) continue
             for ((entry, name) in withUniqueNames(list(folder.deviceId, id))) {
                 val local = File(place, name)
                 if (entry.isFolder) waiting += entry.id to local
