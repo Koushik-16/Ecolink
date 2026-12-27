@@ -1,5 +1,11 @@
 package com.example.ecolink.ui
 
+import com.example.ecolink.link.withLabels
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasScrollToKeyAction
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
@@ -185,6 +191,46 @@ open class ScreensTest {
     @Test fun devicesDark() = picture("devices-dark", dark = true) { Devices(listOf(phone, pc.copy(isPaused = true, address = null, status = null))) }
     @Test fun welcome() = picture("welcome") { Devices(emptyList()) }
     @Test @Config(qualifiers = TABLET) fun devicesTablet() = picture("devices-tablet") { Devices(listOf(phone, pc, tablet)) }
+
+    /** The largest supported group is this device and 14 others. */
+    private val many = List(14) { index ->
+        val name = listOf("Galaxy A56", "Living room tablet with a long name", "T2 Pro 5G")[index % 3]
+        val one = when {
+            index == 0 -> pc
+            index % 5 == 4 -> tablet.copy(peer = tablet.peer.copy(name = name))
+            else -> phone.copy(peer = phone.peer.copy(name = name))
+        }
+        one.copy(peer = one.peer.copy(deviceId = "d$index", pairedAtMs = index.toLong()))
+    }.withLabels()
+
+    @Test fun manyDevices() = picture("devices-many") { Devices(many) }
+    @Test @Config(qualifiers = TABLET) fun manyDevicesTablet() = picture("devices-many-tablet") { Devices(many) }
+    @Test fun fourDevices() = picture("devices-four") { Devices(many.take(4)) }
+    @Test fun fiveDevices() = picture("devices-five") { Devices(many.take(5)) }
+
+    @Test fun allDevicesCanBeReached() {
+        rule.setContent { EcolinkTheme { Devices(many) } }
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("d13")
+        rule.onNode(hasText(many.last().label) and hasClickAction()).assertIsDisplayed()
+    }
+
+    @Test fun dialerWithManyPhones() = picture("dialer-many-phones") {
+        Scaffold { insets ->
+            CallScreen(
+                quiet, book, "", {}, Modifier.fillMaxSize().padding(insets),
+                phones = many.associate { it.peer.deviceId to it.label }, phone = "d9",
+            )
+        }
+    }
+
+    @Test fun callWithManyTakers() = picture("call-many") {
+        Scaffold { insets ->
+            CallScreen(
+                talking, book, "", {}, Modifier.fillMaxSize().padding(insets),
+                takers = many.associate { it.peer.deviceId to it.label },
+            )
+        }
+    }
 
     @Composable
     private fun Panel() = Scaffold(topBar = { BackBar("", {}) { ConnectButton(false) {} } }) { insets ->

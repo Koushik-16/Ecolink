@@ -3,7 +3,9 @@
 ## In general
 
 - Versions from 0.2.0 on do not connect to 0.1.0, because they accept only the post-quantum key exchange. Update every device.
-- One PC and several Android devices per group. A second PC is refused.
+- One PC and up to 14 Android devices per group. A second PC is refused. More Android devices are not refused, but not tested.
+- Bluetooth allows one device at most seven active connections. Without a common network, a large group is therefore not
+  complete.
 - Everything happens in the local network or over Bluetooth. There is no connection over the internet.
 - Networks that separate their devices, such as guest or hotel Wi-Fi, allow no connection.
   Some phones also separate the guests of their hotspot from each other. EcoLink then connects them through the device

@@ -310,7 +310,7 @@
     <string name="input_description">While you share this screen with your PC, EcoLink carries out the taps, swipes and typing you do there. It does nothing at other times and does not read what is on the screen.</string>
     <string name="map_searching">Looking for your devices</string>
     <string name="map_searching_text">They connect by themselves on the same network.</string>
-    <string name="map_connected_text">Linked directly and encrypted</string>
+    <string name="map_connected_text">Encrypted from device to device</string>
     <string name="map_this_device">This device</string>
     <string name="devices_add">Add device</string>
     <string name="devices_scan_text">Shown by EcoLink on the other device</string>

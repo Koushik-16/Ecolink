@@ -9,7 +9,7 @@
 | Network | Any Wi-Fi generation or Ethernet | Any Wi-Fi generation or Ethernet |
 | Bluetooth | Optional. 5.0 or later recommended | Optional |
 
-Group: one PC and several Android devices; developed for five and more.
+Group: up to 15 devices, one PC and 14 Android devices. This is what is tested, not a hard limit.
 
 ## Connection
 
@@ -18,9 +18,9 @@ Group: one PC and several Android devices; developed for five and more.
 | Transport | QUIC over UDP, TLS 1.3, raw public keys (RFC 7250), ALPN `ecolink/1` |
 | Key exchange | X25519MLKEM768 (0x11EC) only: X25519 with ML-KEM-768, FIPS 203. No fallback |
 | Encryption | AES-256-GCM |
-| Port | UDP 47800, or another one if it is taken |
+| Port | UDP 47800 to be called, or another one if it is taken; a free one for calls to others |
 | Discovery | mDNS `_ecolink._udp`, and signed broadcasts on UDP 47801 every 3 seconds while a device is missing |
-| Keep-alive | Every 4 seconds; a silent session ends after 30 seconds |
+| Keep-alive | Every 4 seconds. Numbered messages every 3 seconds prove that both directions work; without an answer the session ends after 30 seconds |
 | Reconnecting | After 1 second, then slower up to 60 seconds; at once when the network changes or the screen turns on |
 | Ways through others | The same end-to-end encrypted QUIC session inside datagrams of the connections with the device in between; at most two devices, chosen by round-trip time |
 | Bluetooth link | Bluetooth Classic RFCOMM, service `284f4860-a8c7-48df-ba4d-72bec4b412d7`, same QUIC sessions inside |

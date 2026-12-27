@@ -3,6 +3,9 @@ package com.example.ecolink.ui.calls
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,9 +119,18 @@ private fun Phones(phones: Map<String, String>, chosen: String?, onChoose: (Stri
         stringResource(R.string.calls_call_with), style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, top = 12.dp),
     )
-    LazyRow(contentPadding = PaddingValues(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val list = rememberLazyListState()
+    // With many phones the chosen one may be far to the right.
+    LaunchedEffect(chosen) { list.scrollToItem(phones.keys.indexOf(chosen).coerceAtLeast(0)) }
+    LazyRow(
+        state = list, contentPadding = PaddingValues(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         items(phones.toList(), key = { it.first }) { (id, name) ->
-            FilterChip(id == chosen, onClick = { onChoose(id) }, label = { Text(name) })
+            FilterChip(
+                id == chosen, onClick = { onChoose(id) },
+                label = { Text(name, Modifier.widthIn(max = 240.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
         }
     }
 }
@@ -241,7 +253,7 @@ private fun RunningCalls(
                     FilterChip(
                         selected = false,
                         onClick = { onInput(CallInput("transfer", "", id)) },
-                        label = { Text(name) },
+                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { Icon(painterResource(R.drawable.ic_pc), null, Modifier.size(18.dp)) },
                     )
                 }

@@ -3,7 +3,7 @@
 **Your Windows PC, Android phones and tablets as one: files, calls, messages, notifications, screens and
 clipboard, directly over your own Wi-Fi. No account, no cloud, no tracking.**
 
-EcoLink connects one Windows 11 PC with several Android devices. Each pair of devices is linked once by scanning a
+EcoLink connects one Windows 11 PC with up to 14 Android devices. Each pair of devices is linked once by scanning a
 QR code. After that they find each other and connect by themselves, with every byte encrypted between them,
 with a post-quantum key exchange (ML-KEM). When there is no common Wi-Fi, calls, messages and small files go over Bluetooth.
 
@@ -16,15 +16,15 @@ with a post-quantum key exchange (ML-KEM). When there is no common Wi-Fi, calls,
 
 *The pictures come from the automatic screen tests and show invented names and numbers.*
 
-> **Status: 0.2.1, an early version.** Much of it is tested, some of it only by automatic tests. See
+> **Status: 0.2.2, an early version.** Much of it is tested, some of it only by automatic tests. See
 > [what has been tested](docs/FEATURES.md#what-has-been-tested) and the [limitations](docs/LIMITATIONS.md).
 
 ## Download
 
 | System | File | Needs |
 | --- | --- | --- |
-| Android | [`releases/EcoLink-0.2.1-android.apk`](releases/EcoLink-0.2.1-android.apk) | Android 15 or later, 64-bit ARM |
-| Windows | [`releases/EcoLink-0.2.1-win-x64.exe`](releases/EcoLink-0.2.1-win-x64.exe) | Windows 11, x64 |
+| Android | [`releases/EcoLink-0.2.2-android.apk`](releases/EcoLink-0.2.2-android.apk) | Android 15 or later, 64-bit ARM |
+| Windows | [`releases/EcoLink-0.2.2-win-x64.exe`](releases/EcoLink-0.2.2-win-x64.exe) | Windows 11, x64 |
 
 Compare the files with [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). How to install them, and which warnings
 to expect: [releases/README.md](releases/README.md).

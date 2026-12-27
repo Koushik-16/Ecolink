@@ -8,6 +8,7 @@
 
 - Pair by QR code, without an account. The PC can introduce its Android devices to each other, so that not every pair
   has to be scanned.
+- Groups of up to 15 devices.
 - A home page with all devices, their battery and connection, and a control panel for each one that shows only what the
   two can do together.
 - Works in any Wi-Fi, or on the hotspot of any one device: PC, tablet or phone. It needs no internet.
@@ -95,13 +96,13 @@ Off until the user of the PC allows it for that device.
 
 ## What has been tested
 
-EcoLink is young. This is the honest state of version 0.2.1:
+EcoLink is young. This is the honest state of version 0.2.2:
 
 | | State |
 | --- | --- |
-| Core: pairing, connecting, transfers, Bluetooth link, disconnecting, moving to another network, ways through other devices, changes of the way under load, encrypted database | 84 automatic tests |
+| Core: pairing, connecting, transfers, Bluetooth link, disconnecting, moving to another network, ways through other devices, changes of the way under load, 15 devices that all come back at once, encrypted database | 88 automatic tests |
 | Post-quantum key exchange | Automatic tests, also with lost packets, and connections with OpenSSL 4.1.0 in both directions. PC, phone and tablet connected with each other after the update from 0.1.0, still paired |
-| Android: logic and screens, each screen in six sizes from a small phone to a tablet | 271 automatic tests |
+| Android: logic and screens, each screen in six sizes from a small phone to a tablet, also with 14 other devices | 313 automatic tests |
 | Two phones, a tablet and a PC on the hotspot of one of the phones | Tried on the devices: all connected with each other, answers after 3 to 15 ms |
 | Two networks at once | Tried: a phone on the router and one with a hotspot, connected through a tablet with Bluetooth. Through a PC or without Bluetooth: automatic tests only |
 | Hotspot of a PC or a tablet | Automatic tests only, **not yet tried** |
