@@ -12,6 +12,7 @@ use crate::proto::{BrowseRequest, BrowseResponse, FolderPage, StreamHeader};
 use crate::{CoreError, FileSource, transfer, wire};
 
 const MAX_PAGE: u32 = 500;
+const MAX_READ: u32 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum FileProviderError {
@@ -41,6 +42,8 @@ pub trait FileProvider: Send + Sync {
     fn thumbnail(&self, id: String, size: u32) -> Result<Vec<u8>, FileProviderError>;
     fn open(&self, id: String) -> Result<FileSource, FileProviderError>;
     fn delete(&self, id: String) -> Result<(), FileProviderError>;
+    /// `length` bytes from `offset` on, fewer only at the end of the file.
+    fn read(&self, id: String, offset: u64, length: u32) -> Result<Vec<u8>, FileProviderError>;
 }
 
 /// Asks another device and waits for its answer.
@@ -96,5 +99,6 @@ fn handle(inner: &Arc<Inner>, device_id: String, request: BrowseRequest) -> Resu
             Ok(Response::Done(true))
         }
         Request::Delete(id) => provider.delete(id).map(|()| Response::Done(true)),
+        Request::Read(part) => provider.read(part.id, part.offset, part.length.min(MAX_READ)).map(Response::Data),
     }
 }

@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 use crate::identity::{Identity, device_id};
 use crate::{CoreError, PeerRecord, net};
 
+/// Length of the secret that two devices share for their calls.
+pub(crate) const SECRET_LEN: usize = 32;
 /// "EL" and the format version. Scanners filter on these bytes.
 const MAGIC: [u8; 3] = *b"EL\x01";
 const TAG_LEN: usize = 16;
@@ -72,10 +74,14 @@ fn current_slot() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() / SLOT_SECONDS
 }
 
-/// Only the two paired devices can compute this key.
+/// Only the two paired devices can compute this key. Calls are sent outside of a
+/// session, and a quantum computer could break X25519 alone. The random secret
+/// was exchanged inside a session, whose key exchange is post-quantum. It is
+/// missing only until the first session of a new or updated pair.
 fn shared_key(me: &Identity, peer: &PeerRecord) -> Option<Zeroizing<[u8; 32]>> {
     let shared = me.agree(peer.kx_public_key.as_slice().try_into().ok()?)?;
-    Some(Zeroizing::new(blake3::derive_key("EcoLink v1 wake call", &*shared)))
+    let material = Zeroizing::new([shared.as_slice(), &peer.wake_secret].concat());
+    Some(Zeroizing::new(blake3::derive_key("EcoLink v2 wake call", &material)))
 }
 
 /// Contains the target's id, so a device never answers its own call.
@@ -137,6 +143,7 @@ mod tests {
             paired_at_ms: 0,
             wake_macs: vec![],
             introduced: vec![],
+            wake_secret: vec![5; SECRET_LEN],
         };
         (identity, record)
     }
@@ -171,6 +178,17 @@ mod tests {
         damaged[18] ^= 1;
         assert_eq!(find_caller(&phone, &peers, &damaged, 1000), None);
         assert_eq!(find_caller(&phone, &peers, b"", 1000), None);
+    }
+
+    #[test]
+    fn a_call_needs_the_shared_secret() {
+        let (pc, mut pc_record) = device();
+        let (phone, phone_record) = device();
+        let call = advertisement_at(&pc, &phone_record, 1000).unwrap();
+        for wrong in [vec![], vec![6; SECRET_LEN]] {
+            pc_record.wake_secret = wrong;
+            assert_eq!(find_caller(&phone, std::slice::from_ref(&pc_record), &call, 1000), None);
+        }
     }
 
     #[test]

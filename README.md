@@ -1,64 +1,79 @@
 # EcoLink
 
-Links a Windows 11 PC, Android phones and tablets directly over the local network.
-No account and no server: devices trust each other after scanning a QR code once.
+**Your Windows PC, Android phones and tablets as one: files, calls, messages, notifications, screens and
+clipboard, directly over your own Wi-Fi. No account, no cloud, no tracking.**
+
+EcoLink connects one Windows 11 PC with several Android devices. Each pair of devices is linked once by scanning a
+QR code. After that they find each other and connect by themselves, with every byte encrypted between them,
+with a post-quantum key exchange (ML-KEM). When there is no common Wi-Fi, calls, messages and small files go over Bluetooth.
+
+<p>
+  <img src="docs/images/devices.png" width="24%" alt="Connected devices">
+  <img src="docs/images/panel.png" width="24%" alt="Control panel of a device">
+  <img src="docs/images/dialer.png" width="24%" alt="Phone app">
+  <img src="docs/images/touchpad.png" width="24%" alt="Touchpad and keyboard for the PC">
+</p>
+
+*The pictures come from the automatic screen tests and show invented names and numbers.*
+
+> **Status: 0.2.0, an early version.** Much of it is tested, some of it only by automatic tests. See
+> [what has been tested](docs/FEATURES.md#what-has-been-tested) and the [limitations](docs/LIMITATIONS.md).
+
+## Download
+
+| System | File | Needs |
+| --- | --- | --- |
+| Android | [`releases/EcoLink-0.2.0-android.apk`](releases/EcoLink-0.2.0-android.apk) | Android 15 or later, 64-bit ARM |
+| Windows | [`releases/EcoLink-0.2.0-win-x64.exe`](releases/EcoLink-0.2.0-win-x64.exe) | Windows 11, x64 |
+
+Compare the files with [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). How to install them, and which warnings
+to expect: [releases/README.md](releases/README.md).
+
+## Start
+
+1. Install EcoLink on the PC and on the phone or tablet, both in the same network.
+2. On one device choose **Add device**; it shows a QR code. Scan it with the other one.
+3. Open a device in the app to see everything the two can do with each other.
+
+Each ability is off until you allow it in Android's own question. Nothing else has to be set up.
+
+## Features in short
+
+- **Files:** send files, folders and photos both ways, resume after an interruption, browse and preview the other
+  device's files, choose where they arrive, keep folders in step.
+- **Calls:** see, answer, decline and start the phone's calls from the PC or tablet. On Android also a complete phone
+  app with recent calls, favourites, search, speed dial, notes, reminders and blocking.
+- **Messages and notifications:** read and send texts, see and answer notifications, control music.
+- **Screens and cameras:** see another device's screen or camera, open single apps, control it from the PC.
+- **Control the PC:** use the phone or tablet as touchpad, keyboard, slide remote and drawing pad, control music and
+  volume, and start commands that you have set up.
+- **Sound and headphones:** hear one device on another, and share one pair of Bluetooth headphones.
+- **Clipboard, wake-up and more:** copy here and paste there, ring a lost phone, work without Wi-Fi over Bluetooth.
+
+The complete list, with what works on which system: **[docs/FEATURES.md](docs/FEATURES.md)**
+
+## Documents
+
+| Document | Contents |
+| --- | --- |
+| [Features](docs/FEATURES.md) | Everything EcoLink does, and what has been tested |
+| [Limitations](docs/LIMITATIONS.md) | What it cannot do, and why |
+| [Specifications](docs/SPECIFICATIONS.md) | Requirements, protocol, ports, formats, limits, tech stack |
+| [Data and privacy](PRIVACY.md) | Which data is used, where it stays, every permission |
+| [Security](SECURITY.md) | How it is protected, security rules, how to report a problem |
+| [Building](docs/BUILDING.md) | How to build and test both apps |
+
+## What is in this repository
 
 | Folder | Contents |
 | --- | --- |
-| `app/` | Android app (Kotlin, Compose, Hilt). Flavors: `play`, and `pro` for direct installs |
-| `rustcore/` | Gradle module that builds the Rust core and its Kotlin bindings |
-| `core/ecolink-core/` | Shared Rust core: identity, pairing, encrypted QUIC sessions, reconnecting |
-| `core/proto/` | Wire protocol |
-| `core/peer/` | Test peer, stands in for a PC, phone or tablet during development |
+| [`android/`](android) | Android app: Kotlin, Jetpack Compose |
+| [`windows/`](windows) | Windows app: WinUI 3, .NET 10 |
+| [`core/`](core) | Shared Rust core of both apps: identity, pairing, encryption, transfers, reconnecting |
+| [`docs/`](docs) | Documentation |
+| [`releases/`](releases) | Finished apps with their checksums |
 
-## Build
+## Licence
 
-Needs Android Studio, NDK 29.0.14206865, rustup with the `aarch64-linux-android` target, and
-`cargo install cargo-ndk`. Open the folder in Android Studio and run `app`. Gradle builds the Rust part.
-From a terminal, use JDK 21 or 25: `./gradlew :app:assemblePlayDebug`.
-
-The Windows app builds this same core. It uses the `store` feature, an SQLCipher database, which needs `OPENSSL_SRC_PERL` to point to a native Windows Perl. Android does not use
-it yet. After changing the core, run the tests of both apps, and never change protocol field numbers, close
-codes, the `ecolink:` prefix or the hash and exporter labels without updating both.
-
-Tests: `cargo test` in `core/` (add `--features store` for the database), `./gradlew :app:testPlayDebugUnitTest`, and with a device
-connected `./gradlew :app:connectedPlayDebugAndroidTest`.
-
-## Try pairing with the PC
-
-    cd core
-    cargo run -p ecolink-peer -- pair
-
-Scan the code with the app. Phone and PC must be on the same network, and Windows Firewall must allow
-`ecolink-peer` on it.
-
-## Finding devices again
-
-Paired devices are found with mDNS (`_ecolink._udp`) and signed broadcasts on UDP 47801, so a changed address
-does not matter. Mobile devices call the PC on UDP 47800, or on another port if that one is taken.
-
-## Wake-up calls
-
-**Wake** on a device makes it ring, without any server:
-
-- Connected: a message on the encrypted session.
-- Android device asleep, or its app closed by the system: a Bluetooth LE advertisement, which Android delivers
-  to the app even when it is not running. It is a keyed hash that only the called device recognizes and that
-  expires after a few minutes. Both devices need Bluetooth on and must be within range.
-- PC asleep: Wake-on-LAN. This depends on the PC's hardware and settings, above all over Wi-Fi.
-
-It cannot reach a device that is switched off, or an app the user has force-stopped in the Android settings.
-
-## How pairing works
-
-1. The device showing the code puts its Ed25519 public key, its addresses and a random one-time secret
-   in the QR code.
-2. The scanning device connects with TLS 1.3 over QUIC and accepts only that public key.
-3. It proves that it knows the secret with a keyed hash bound to this TLS connection.
-4. Both store each other's public keys. Later sessions need only the keys.
-
-A code works once, expires (2 minutes in the app) and is closed after 5 wrong attempts. Unpairing on one
-side also removes the device on the other side.
-
-This replaces the Google sign-in, Firestore registry and 6-digit code of the original design document.
-Firebase is not used at all.
+[MIT](LICENSE). The typeface Manrope is under the [SIL Open Font License](android/licenses/Manrope-OFL.txt).
+EcoLink is not connected with Google, Microsoft, Apple, Samsung or vivo.

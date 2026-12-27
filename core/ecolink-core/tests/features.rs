@@ -409,6 +409,11 @@ impl FileProvider for Shared {
         }
         self.0.lock().unwrap().remove(&id).map(|_| ()).ok_or(FileProviderError::NotFound)
     }
+
+    fn read(&self, id: String, offset: u64, length: u32) -> Result<Vec<u8>, FileProviderError> {
+        let data = self.0.lock().unwrap().get(&id).cloned().ok_or(FileProviderError::NotFound)?;
+        Ok(data.into_iter().skip(offset as usize).take(length as usize).collect())
+    }
 }
 
 #[test]
@@ -433,6 +438,12 @@ fn files_of_another_device_can_be_browsed() {
     let path = pc.wait_transfer(TransferState::Done).path.unwrap();
     assert_eq!(fs::read(path).unwrap(), b"bbb");
 
+    let read = |id: &str, offset, length| pc.node.read_file(phone.id(), id.into(), offset, length);
+    assert_eq!(read("locked", 6, 5).unwrap(), b"locke");
+    assert_eq!(read("locked", 16, 9).unwrap(), b"ed");
+    assert_eq!(read("locked", 99, 9).unwrap(), b"");
+    assert_eq!(read("x", 0, 9), Err(failed("not_found")));
+
     pc.node.delete_file(phone.id(), "a".into()).unwrap();
     assert_eq!(pc.node.delete_file(phone.id(), "a".into()), Err(failed("not_found")));
     assert_eq!(pc.node.delete_file(phone.id(), "locked".into()), Err(failed("not_allowed")));
@@ -444,7 +455,7 @@ fn files_of_another_device_can_be_browsed() {
 fn messages_arrive_in_order_and_large_ones_too() {
     let (pc, phone, ..) = connected();
     for number in 0..200 {
-        let command = PlayerCommand { action: "seek".into(), position_ms: number };
+        let command = PlayerCommand { action: "seek".into(), position_ms: number, ..Default::default() };
         pc.node.send(phone.id(), FeatureMessage::PlayerCommand(command)).unwrap();
     }
     for number in 0..200 {

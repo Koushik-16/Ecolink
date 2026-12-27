@@ -77,6 +77,14 @@ impl Device {
         })
     }
 
+    /// The other device's record as the app would have saved it after the first session.
+    fn wait_secret(&self) -> PeerRecord {
+        self.wait("shared secret", |e| match e {
+            NodeEvent::PeerUpdated { peer } if !peer.wake_secret.is_empty() => Some(peer),
+            _ => None,
+        })
+    }
+
     fn wait_removed(&self) -> String {
         self.wait("PeerRemoved", |e| match e {
             NodeEvent::PeerRemoved { device_id } => Some(device_id),
@@ -270,6 +278,8 @@ fn wake_up_calls_reach_connected_and_returning_devices() {
     assert!(phone_record.wake_macs.is_empty());
     pc.wait_up();
     phone.wait_up();
+    pc.wait_secret();
+    let saved = phone.wait_secret();
 
     // Both directions while connected.
     assert!(pc.node.wake(phone.node.device_id()).unwrap().connected);
@@ -283,15 +293,61 @@ fn wake_up_calls_reach_connected_and_returning_devices() {
     pc.wait("SessionDown", |e| matches!(e, NodeEvent::SessionDown { .. }).then_some(()));
     let call = pc.node.wake(phone.node.device_id()).unwrap();
     assert!(!call.connected);
-    let known = vec![pc_record.clone()];
+    let known = vec![saved];
     let caller = check_wake_call(phone_keys.clone(), known.clone(), call.advertisement.clone());
     assert_eq!(caller, Ok(Some(pc.node.device_id())));
-    let stranger = check_wake_call(generate_identity(), known.clone(), call.advertisement);
+    let stranger = check_wake_call(generate_identity(), known.clone(), call.advertisement.clone());
     assert_eq!(stranger, Ok(None));
+    // The long-term keys alone are not enough.
+    let without_secret = check_wake_call(phone_keys.clone(), vec![pc_record], call.advertisement);
+    assert_eq!(without_secret, Ok(None));
     let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, known);
     assert_eq!(wait_call(&phone), pc.node.device_id());
 
     assert_eq!(pc.node.wake("unknown".into()), Err(CoreError::NotPaired));
+}
+
+#[test]
+fn both_devices_get_the_same_secret_and_a_new_one_when_pairing_again() {
+    // Either side can be the one that chooses it.
+    for _ in 0..4 {
+        let (pc_keys, phone_keys) = (generate_identity(), generate_identity());
+        let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, 0, vec![]);
+        let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, vec![]);
+        phone.node.pair(pc.code()).unwrap();
+        let (at_phone, at_pc) = (phone.wait_secret(), pc.wait_secret());
+        assert_eq!(at_phone.wake_secret.len(), 32);
+        assert_eq!(at_phone.wake_secret, at_pc.wake_secret);
+        assert!(!format!("{at_phone:?}").contains("wake_secret"));
+
+        phone.node.pair(pc.code()).unwrap();
+        let new_at_phone = phone.wait("new secret", |e| match e {
+            NodeEvent::PeerUpdated { peer } => {
+                (peer.wake_secret.len() == 32 && peer.wake_secret != at_phone.wake_secret).then_some(peer)
+            }
+            _ => None,
+        });
+        // The PC also reports other changes, with the secret it has until then.
+        let wait_same = |secret: &[u8]| {
+            pc.wait("same secret", |e| {
+                matches!(e, NodeEvent::PeerUpdated { peer } if peer.wake_secret == secret).then_some(())
+            });
+        };
+        wait_same(&new_at_phone.wake_secret);
+        let secret = new_at_phone.wake_secret.clone();
+
+        // The phone has lost it, for example because it could not save it. The PC
+        // still has it. One session later they agree again.
+        phone.node.stop();
+        let lost = PeerRecord { wake_secret: vec![], ..new_at_phone };
+        let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, vec![lost]);
+        let at_phone = phone.wait_secret().wake_secret;
+        if phone.node.device_id() < pc.node.device_id() {
+            wait_same(&at_phone);
+        } else {
+            assert_eq!(at_phone, secret);
+        }
+    }
 }
 
 #[test]
@@ -337,6 +393,39 @@ fn unpairing_while_offline_is_noticed_later() {
     assert_eq!(phone.wait_removed(), pc.node.device_id());
 }
 
+#[test]
+fn a_paused_device_stays_away_until_it_is_wanted_again() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    phone.node.pair(pc.code()).unwrap();
+    pc.wait_up();
+    phone.wait_up();
+    let down = |device: &Device| {
+        device.wait("SessionDown", |e| matches!(e, NodeEvent::SessionDown { .. }).then_some(()));
+    };
+
+    // Either side can pause, whichever of them opens the connections.
+    for (one, other) in [(&pc, &phone), (&phone, &pc)] {
+        one.node.set_paused(other.node.device_id(), true);
+        down(one);
+        down(other);
+        // Longer than the first attempts to reconnect take.
+        other.node.network_changed();
+        std::thread::sleep(Duration::from_secs(3));
+        for device in [one, other] {
+            let changes: Vec<_> = device.events.try_iter().collect();
+            let quiet = |e: &NodeEvent| !matches!(e, NodeEvent::SessionUp { .. } | NodeEvent::PeerRemoved { .. });
+            assert!(changes.iter().all(quiet), "{changes:?}");
+        }
+
+        let started = Instant::now();
+        one.node.set_paused(other.node.device_id(), false);
+        one.wait_up();
+        other.wait_up();
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
+}
+
 /// Follows a node's saved device list, as the apps do.
 fn save(peers: &mut Vec<PeerRecord>, event: NodeEvent) {
     if let NodeEvent::Paired { peer } | NodeEvent::PeerUpdated { peer } = event {
@@ -365,6 +454,9 @@ fn a_pc_connects_its_devices_with_each_other_once() {
     assert_eq!(met(&tablet, &phone_id), "Pocket");
     while phone.wait_up() != tablet_id {}
     while tablet.wait_up() != phone_id {}
+    let (at_phone, at_tablet) = (phone.wait_secret(), tablet.wait_secret());
+    assert_eq!((&at_phone.device_id, &at_tablet.device_id), (&tablet_id, &phone_id));
+    assert_eq!(at_phone.wake_secret, at_tablet.wake_secret);
 
     // The PC remembers that both have confirmed.
     let mut saved = vec![];
@@ -385,5 +477,37 @@ fn a_pc_connects_its_devices_with_each_other_once() {
     std::thread::sleep(Duration::from_secs(2));
     for device in [&phone, &tablet] {
         assert!(!device.events.try_iter().any(|e| matches!(e, NodeEvent::Paired { .. })));
+    }
+}
+
+#[test]
+fn a_pc_can_keep_its_devices_apart() {
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    pc.node.set_introductions(false);
+    let (phone, tablet) = (Device::new("Pocket", DeviceKind::Phone), Device::new("Sofa", DeviceKind::Tablet));
+    phone.node.pair(pc.code()).unwrap();
+    tablet.node.pair(pc.code()).unwrap();
+    assert_eq!((phone.wait_up(), tablet.wait_up()), (pc.node.device_id(), pc.node.device_id()));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!phone.events.try_iter().any(|e| matches!(e, NodeEvent::Paired { .. })));
+
+    // Turned on, it introduces the devices that are already connected.
+    pc.node.set_introductions(true);
+    assert_eq!(phone.wait_up(), tablet.node.device_id());
+    assert_eq!(tablet.wait_up(), phone.node.device_id());
+}
+
+/// The introduction and the scanned code race for the connection.
+#[test]
+fn scanning_a_device_while_the_pc_introduces_it_works() {
+    for _ in 0..5 {
+        let pc = Device::new("Desk", DeviceKind::Pc);
+        let (phone, tablet) = (Device::new("Pocket", DeviceKind::Phone), Device::new("Sofa", DeviceKind::Tablet));
+        phone.node.pair(pc.code()).unwrap();
+        let code = tablet.code();
+        tablet.node.pair(pc.code()).unwrap();
+        assert_eq!(phone.node.pair(code).unwrap().device_id, tablet.node.device_id());
+        while phone.wait_up() != tablet.node.device_id() {}
+        while tablet.wait_up() != phone.node.device_id() {}
     }
 }

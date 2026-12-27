@@ -40,9 +40,9 @@ pub struct DeviceInfo {
     pub app_version: String,
 }
 
-/// A paired device. Contains only public keys, but still describes the user's
-/// devices, so platforms store it encrypted.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+/// A paired device. Platforms store it encrypted: it contains a secret and
+/// describes the user's devices.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PeerRecord {
     pub device_id: String,
     pub name: String,
@@ -57,6 +57,21 @@ pub struct PeerRecord {
     pub wake_macs: Vec<Vec<u8>>,
     /// Only on a PC: ids of the devices this one was introduced to.
     pub introduced: Vec<String>,
+    /// Both devices know it. Protects wake-up calls; empty until the first session.
+    pub wake_secret: Vec<u8>,
+}
+
+/// Leaves the secret out.
+impl std::fmt::Debug for PeerRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PeerRecord")
+            .field("device_id", &self.device_id)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("endpoints", &self.endpoints)
+            .field("introduced", &self.introduced)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PeerRecord {
@@ -85,6 +100,7 @@ pub fn encode_peers(peers: Vec<PeerRecord>) -> Vec<u8> {
             paired_at_ms: p.paired_at_ms,
             wake_macs: p.wake_macs,
             introduced: p.introduced,
+            wake_secret: p.wake_secret,
         })
         .collect();
     proto::StoredPeers { peers }.encode_to_vec()
@@ -110,6 +126,7 @@ pub fn decode_peers(bytes: Vec<u8>) -> Result<Vec<PeerRecord>, CoreError> {
                 paired_at_ms: p.paired_at_ms,
                 wake_macs: p.wake_macs,
                 introduced: p.introduced,
+                wake_secret: p.wake_secret,
             })
         })
         .collect()
@@ -132,6 +149,7 @@ mod tests {
             paired_at_ms: 42,
             wake_macs: vec![vec![2, 0, 0, 0, 0, 9]],
             introduced: vec!["other".into()],
+            wake_secret: vec![9; 32],
         };
         assert_eq!(decode_peers(encode_peers(vec![peer.clone()])).unwrap(), vec![peer]);
         assert_eq!(decode_peers(vec![0xff, 0xff]), Err(CoreError::InvalidPeers));

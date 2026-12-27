@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown until the first screen is drawn. Same as the background in Color.kt. -->
+    <color name="window_background">#F4F7FD</color>
+</resources>

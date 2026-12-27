@@ -1,19 +1,30 @@
+# Build output
+build/
+artifacts/
+/windows/**/bin/
+/windows/**/obj/
+# Generated from the Rust core by the build
+/windows/EcoLink.Core.Interop/Generated/
+target/
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+captures/
+
+# Personal settings of the development tools
+.idea/
+.vs/
+.vscode/
+.tools/
 *.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+*.user
 local.properties
+.DS_Store
 
 # Signing keys never belong in the repository
 *.jks
 *.keystore
+*.pfx
+*.p12
+keystore.properties

@@ -1,0 +1,91 @@
+package com.example.ecolink.link
+
+import com.example.ecolink.core.DeviceStatus
+import com.example.ecolink.core.NodeEvent
+import com.example.ecolink.core.PeerRecord
+
+/** A paired device and its live connection, if there is one. */
+data class LinkedDevice(
+    val peer: PeerRecord,
+    val address: String? = null,
+    val latencyMs: Int? = null,
+    val status: DeviceStatus? = null,
+    /** What the connected device can do; see `NodeConfig.features` in the core. */
+    val features: Set<String> = emptySet(),
+    /** The name to show: with a number if several devices have the same one. */
+    val label: String = peer.name,
+    /** The user has disconnected it for now, on this device. */
+    val isPaused: Boolean = false,
+) {
+    val isConnected: Boolean get() = address != null
+
+    /** Without a network in common: slower, and without live pictures and sound. */
+    val isOverBluetooth: Boolean get() = address == "bluetooth"
+}
+
+/** Two phones of the same model often have the same name. The one paired first keeps it. */
+fun List<LinkedDevice>.withLabels(): List<LinkedDevice> {
+    val sameName = sortedWith(compareBy({ it.peer.pairedAtMs }, { it.peer.deviceId })).groupBy { it.peer.name }
+    return map { device ->
+        val number = sameName.getValue(device.peer.name).indexOfFirst { it.peer.deviceId == device.peer.deviceId } + 1
+        val label = if (number == 1) device.peer.name else "${device.peer.name} ($number)"
+        if (label == device.label) device else device.copy(label = label)
+    }
+}
+
+enum class LinkStatus { Stopped, Running, Failed }
+
+data class LinkState(
+    val status: LinkStatus = LinkStatus.Stopped,
+    val devices: List<LinkedDevice> = emptyList(),
+    /** Ids of the devices the user has disconnected. */
+    val paused: Set<String> = emptySet(),
+) {
+    val connectedCount: Int get() = devices.count { it.isConnected }
+
+    /** True while some paired device still has to be found in the network. */
+    val isSearching: Boolean
+        get() = status == LinkStatus.Running && devices.any { !it.isPaused && (!it.isConnected || it.isOverBluetooth) }
+
+    fun after(event: NodeEvent): LinkState = changed(event).completed()
+
+    fun withPaused(ids: Set<String>): LinkState = copy(paused = ids).completed()
+
+    /** Fills in what depends on all devices together. */
+    private fun completed() = copy(
+        devices = devices.withLabels().map {
+            val isPaused = it.peer.deviceId in paused
+            if (it.isPaused == isPaused) it else it.copy(isPaused = isPaused)
+        }
+    )
+
+    private fun changed(event: NodeEvent): LinkState = when (event) {
+        // Pairing again means that the user wants the connection.
+        is NodeEvent.Paired -> withPeer(event.peer).copy(paused = paused - event.peer.deviceId)
+        is NodeEvent.PeerUpdated -> withPeer(event.peer)
+        is NodeEvent.PeerRemoved ->
+            copy(devices = devices.filterNot { it.peer.deviceId == event.deviceId }, paused = paused - event.deviceId)
+        is NodeEvent.SessionUp ->
+            update(event.deviceId) { LinkedDevice(it.peer, event.address, features = event.features.toSet()) }
+        is NodeEvent.SessionDown -> update(event.deviceId) { LinkedDevice(it.peer) }
+        is NodeEvent.Status -> update(event.deviceId) {
+            val current = event.status.features.toSet().ifEmpty { it.features }
+            if (it.isConnected) it.copy(status = event.status, features = current) else it
+        }
+        is NodeEvent.Latency -> update(event.deviceId) {
+            // A late measurement must not bring a closed connection back.
+            if (it.isConnected) it.copy(latencyMs = event.rttMs.toInt()) else it
+        }
+        else -> this
+    }
+
+    private fun withPeer(peer: PeerRecord): LinkState =
+        if (devices.any { it.peer.deviceId == peer.deviceId }) {
+            update(peer.deviceId) { it.copy(peer = peer) }
+        } else {
+            copy(devices = devices + LinkedDevice(peer))
+        }
+
+    private fun update(deviceId: String, change: (LinkedDevice) -> LinkedDevice): LinkState =
+        copy(devices = devices.map { if (it.peer.deviceId == deviceId) change(it) else it })
+}

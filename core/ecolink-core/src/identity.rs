@@ -7,7 +7,7 @@ use crate::CoreError;
 const IDENTITY_LEN: usize = 64;
 
 /// The long-term keys of this device: Ed25519 proves who it is, X25519 is
-/// exchanged at pairing time for per-file encryption.
+/// one part of the key for wake-up calls.
 pub(crate) struct Identity {
     sign_seed: Zeroizing<[u8; 32]>,
     kx_secret: Zeroizing<[u8; 32]>,

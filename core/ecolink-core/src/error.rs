@@ -2,7 +2,7 @@
 pub enum CoreError {
     #[error("this is not an EcoLink pairing code")]
     InvalidCode,
-    #[error("the pairing code was made by a newer version of EcoLink")]
+    #[error("the pairing code was made by a different version of EcoLink")]
     UnsupportedVersion,
     #[error("this code belongs to this device")]
     OwnCode,

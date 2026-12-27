@@ -21,7 +21,8 @@ CREATE TABLE peers (
     endpoints TEXT NOT NULL,
     paired_at_ms INTEGER NOT NULL,
     wake_macs BLOB NOT NULL DEFAULT x'',
-    introduced TEXT NOT NULL DEFAULT ''
+    introduced TEXT NOT NULL DEFAULT '',
+    wake_secret BLOB NOT NULL DEFAULT x''
 ) WITHOUT ROWID;
 CREATE TABLE events (
     id INTEGER PRIMARY KEY,
@@ -32,7 +33,7 @@ CREATE TABLE events (
     detail TEXT NOT NULL
 );
 CREATE INDEX events_by_time ON events (at_ms);
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 ";
 const VERSION_1_TO_2: &str = "
 ALTER TABLE peers ADD COLUMN wake_macs BLOB NOT NULL DEFAULT x'';
@@ -41,6 +42,10 @@ PRAGMA user_version = 2;
 const VERSION_2_TO_3: &str = "
 ALTER TABLE peers ADD COLUMN introduced TEXT NOT NULL DEFAULT '';
 PRAGMA user_version = 3;
+";
+const VERSION_3_TO_4: &str = "
+ALTER TABLE peers ADD COLUMN wake_secret BLOB NOT NULL DEFAULT x'';
+PRAGMA user_version = 4;
 ";
 const LOG_RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 const IDENTITY: &str = "identity";
@@ -104,9 +109,12 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode = WAL;")?;
         match version {
             0 => db.execute_batch(&format!("BEGIN; {SCHEMA} COMMIT;"))?,
-            1 => db.execute_batch(&format!("BEGIN; {VERSION_1_TO_2} {VERSION_2_TO_3} COMMIT;"))?,
-            2 => db.execute_batch(&format!("BEGIN; {VERSION_2_TO_3} COMMIT;"))?,
-            3 => {}
+            1..=3 => {
+                let steps = [VERSION_1_TO_2, VERSION_2_TO_3, VERSION_3_TO_4];
+                let steps = steps[usize::try_from(version - 1).unwrap_or(0)..].concat();
+                db.execute_batch(&format!("BEGIN; {steps} COMMIT;"))?;
+            }
+            4 => {}
             _ => {
                 let reason = "it was created by a newer version of EcoLink".into();
                 return Err(CoreError::Database { reason });
@@ -156,6 +164,7 @@ impl Store {
                 paired_at_ms: r.get(7)?,
                 wake_macs: r.get::<_, Vec<u8>>(8)?.chunks_exact(6).map(<[u8]>::to_vec).collect(),
                 introduced: r.get::<_, String>(9)?.lines().map(str::to_owned).collect(),
+                wake_secret: r.get(10)?,
             })
         })?;
         Ok(peers.collect::<Result<_, _>>()?)
@@ -163,7 +172,7 @@ impl Store {
 
     pub fn save_peer(&self, peer: PeerRecord) -> Result<(), CoreError> {
         self.db().execute(
-            "INSERT OR REPLACE INTO peers VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT OR REPLACE INTO peers VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 peer.device_id,
                 peer.name,
@@ -174,7 +183,8 @@ impl Store {
                 peer.endpoints.join("\n"),
                 peer.paired_at_ms,
                 peer.wake_macs.concat(),
-                peer.introduced.join("\n")
+                peer.introduced.join("\n"),
+                peer.wake_secret
             ],
         )?;
         Ok(())
@@ -244,6 +254,7 @@ mod tests {
             paired_at_ms: 5,
             wake_macs: vec![vec![2; 6], vec![4; 6]],
             introduced: vec!["a".into(), "b".into()],
+            wake_secret: vec![3; 32],
         };
         let store = open(7).unwrap();
         let identity = store.identity().unwrap();
@@ -275,25 +286,39 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_database_keeps_its_devices() {
+    fn older_databases_keep_their_devices() {
+        for (version, missing) in [
+            (1, ["wake_macs", "introduced", "wake_secret"].as_slice()),
+            (2, &["introduced", "wake_secret"]),
+            (3, &["wake_secret"]),
+        ] {
+            upgrade(version, missing);
+        }
+    }
+
+    fn upgrade(version: u8, missing: &[&str]) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.db").to_str().unwrap().to_owned();
         let store = Store::open(path.clone(), vec![7; 32]).unwrap();
+        let drops: String =
+            missing.iter().map(|column| format!("ALTER TABLE peers DROP COLUMN {column};")).collect();
         store
             .db()
-            .execute_batch(
-                "ALTER TABLE peers DROP COLUMN wake_macs;
-                 ALTER TABLE peers DROP COLUMN introduced;
-                 INSERT INTO peers VALUES ('a', 'Old', 1, 'M', x'01', x'02', '10.0.0.1:1', 5);
-                 PRAGMA user_version = 1;",
-            )
+            .execute_batch(&format!(
+                "{drops}
+                 INSERT INTO peers (device_id, name, kind, model, sign_public_key, kx_public_key, endpoints, paired_at_ms)
+                 VALUES ('a', 'Old', 1, 'M', x'01', x'02', '10.0.0.1:1', 5);
+                 PRAGMA user_version = {version};"
+            ))
             .unwrap();
         drop(store);
 
         let store = Store::open(path, vec![7; 32]).unwrap();
         let mut peer = store.peers().unwrap().remove(0);
         assert_eq!((peer.name.as_str(), peer.wake_macs.len()), ("Old", 0));
+        assert!(peer.wake_secret.is_empty());
         peer.wake_macs = vec![vec![2; 6]];
+        peer.wake_secret = vec![3; 32];
         store.save_peer(peer.clone()).unwrap();
         assert_eq!(store.peers().unwrap(), [peer]);
     }

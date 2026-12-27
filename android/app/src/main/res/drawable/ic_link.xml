@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark of the launcher icon, for notifications and inside the app. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.45"
+        android:scaleY="0.45"
+        android:translateX="-12.863"
+        android:translateY="-12.3">
+        <path
+            android:pathData="M68,37H54A17,17 0,0 0,54 71H68M37,54H62"
+            android:strokeWidth="6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M63.5,37a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0M57.5,54a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0M63.5,71a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0" />
+    </group>
+</vector>

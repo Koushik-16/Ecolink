@@ -1,0 +1,364 @@
+package com.example.ecolink.link
+
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import com.example.ecolink.BuildConfig
+import com.example.ecolink.core.CoreException
+import com.example.ecolink.core.DeviceInfo
+import com.example.ecolink.core.DeviceKind
+import com.example.ecolink.core.FeatureMessage
+import com.example.ecolink.core.Node
+import com.example.ecolink.core.NodeConfig
+import com.example.ecolink.core.NodeEvent
+import com.example.ecolink.core.NodeListener
+import com.example.ecolink.core.PairingCode
+import com.example.ecolink.core.PeerRecord
+import com.example.ecolink.wake.WakeAlert
+import com.example.ecolink.wake.WakeRadio
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Provider
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** How a wake-up call is on its way. */
+enum class WakeProgress { Connected, Calling, BluetoothUnavailable }
+
+/** Owns the running core node. [LinkService] keeps it alive in the background. */
+@Singleton
+class LinkManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val store: DeviceStore,
+    private val radio: WakeRadio,
+    private val bluetooth: BluetoothLink,
+    private val alert: WakeAlert,
+    private val ownStatus: OwnStatus,
+    private val background: Background,
+    private val features: Provider<Set<@JvmSuppressWildcards Feature>>,
+) {
+    private val scope = backgroundScope(Dispatchers.IO, "LinkManager")
+    private val lifecycle = Mutex()
+
+    // Runs start and stop requests in the order they were made.
+    private val inOrder = Dispatchers.IO.limitedParallelism(1)
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val events = Channel<NodeEvent>(Channel.UNLIMITED)
+
+    @Volatile
+    private var node: Node? = null
+
+    private val _state = MutableStateFlow(LinkState())
+    val state: StateFlow<LinkState> = _state.asStateFlow()
+
+    private val _paired = MutableSharedFlow<PeerRecord>(extraBufferCapacity = 4)
+
+    /** Emits every newly paired device. */
+    val paired: SharedFlow<PeerRecord> = _paired.asSharedFlow()
+
+    private val _codeClosed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Emits when the shown code was closed after too many wrong attempts. */
+    val codeClosed: SharedFlow<Unit> = _codeClosed.asSharedFlow()
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = retryNow()
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = retryNow()
+
+        override fun onLost(network: Network) {
+            retryNow()
+            bluetooth.retryNow()
+        }
+
+        private fun retryNow() {
+            node?.networkChanged()
+        }
+    }
+
+    private var calling: Job? = null
+
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Android forgets scans when Bluetooth is turned off.
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (state == BluetoothAdapter.STATE_ON) {
+                listenForCalls()
+                bluetooth.retryNow()
+            }
+        }
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Waiting times that grew during the night are pointless now.
+            node?.networkChanged()
+        }
+    }
+
+    // Wi-Fi drops discovery packets without this lock. It costs battery, so it is
+    // held only while a paired device is missing.
+    private val multicastLock = context.getSystemService(WifiManager::class.java)
+        .createMulticastLock("EcoLink discovery")
+        .apply { setReferenceCounted(false) }
+
+    init {
+        // One consumer keeps events in order and off the core's own threads.
+        scope.launch { for (event in events) handle(event) }
+        scope.launch { background.watch(onThawed = { node?.networkChanged() }) }
+        scope.launch {
+            state.map { it.isSearching }.distinctUntilChanged().collect { searching ->
+                if (searching) multicastLock.acquire() else multicastLock.release()
+            }
+        }
+    }
+
+    fun start() {
+        scope.launch(inOrder) {
+            lifecycle.withLock {
+                if (node != null) return@withLock
+                try {
+                    startNode()
+                } catch (e: Exception) {
+                    Log.e(TAG, "The link could not start", e)
+                    _state.update { it.copy(status = LinkStatus.Failed) }
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        scope.launch(inOrder) {
+            lifecycle.withLock {
+                val stopping = node ?: return@withLock
+                node = null
+                bluetooth.stop()
+                connectivity.unregisterNetworkCallback(networkCallback)
+                ownStatus.stop()
+                context.unregisterReceiver(bluetoothReceiver)
+                context.unregisterReceiver(screenReceiver)
+                // Not closed: another thread may still hold it, and calls on a
+                // stopped node are harmless. The garbage collector frees it.
+                stopping.stop()
+                _state.update { state ->
+                    LinkState(devices = state.devices.map { LinkedDevice(it.peer) }).withPaused(state.paused)
+                }
+            }
+        }
+    }
+
+    suspend fun showCode(validForMs: Long): PairingCode =
+        withNode { it.showCode(validForMs.toULong()) }
+
+    fun hideCode() {
+        node?.hideCode()
+    }
+
+    suspend fun pair(code: String): PeerRecord = withNode { it.pair(code) }
+
+    suspend fun unpair(deviceId: String) = withNode { it.unpair(deviceId) }
+
+    /** Disconnects a device, or connects it again. It stays paired, and the choice outlives a restart. */
+    suspend fun setPaused(deviceId: String, paused: Boolean) {
+        _state.update { it.withPaused(if (paused) it.paused + deviceId else it.paused - deviceId) }
+        store.paused = _state.value.paused
+        withNode {
+            it.setPaused(deviceId, paused)
+            if (!paused) it.networkChanged()
+        }
+        if (!paused) bluetooth.retryNow()
+    }
+
+    /** Makes another device ring, waking it up if necessary. */
+    suspend fun wake(deviceId: String): WakeProgress {
+        val call = withNode { it.wake(deviceId) }
+        calling?.cancel()
+        calling = scope.launch {
+            val sending = launch { radio.call(call.advertisement) }
+            if (!call.connected) {
+                // Once connected, the core delivers the call itself.
+                val arrived = launch {
+                    state.first { s -> s.devices.any { it.peer.deviceId == deviceId && it.isConnected } }
+                    sending.cancel()
+                }
+                sending.join()
+                arrived.cancel()
+            }
+        }
+        return when {
+            call.connected -> WakeProgress.Connected
+            radio.canCall -> WakeProgress.Calling
+            else -> WakeProgress.BluetoothUnavailable
+        }
+    }
+
+    /** Call after the Bluetooth permission was granted. */
+    fun listenForCalls() {
+        scope.launch { if (store.hasPeers) radio.listen() else radio.stopListening() }
+        bluetooth.retryNow()
+    }
+
+    private fun startNode() {
+        val saved = store.load()
+        val config = NodeConfig(
+            device = describeThisDevice(),
+            listenPort = PORT,
+            bindAddress = "0.0.0.0",
+            discovery = true,
+            wakeMacs = emptyList(),
+            features = abilities(),
+            receiveFolder = receiveFolder.path,
+        )
+        // Set before starting, because the first events can arrive immediately.
+        _state.value = LinkState(LinkStatus.Running, saved.peers.map { LinkedDevice(it) }).withPaused(store.paused)
+        val listener = object : NodeListener {
+            override fun onEvent(event: NodeEvent) {
+                events.trySend(event)
+            }
+        }
+        val started = Node.start(config, saved.identity, saved.peers, listener)
+        store.paused.forEach { started.setPaused(it, true) }
+        node = started
+        features.get().forEach { it.onStart(started) }
+        val localNetworks = NetworkRequest.Builder()
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        connectivity.registerNetworkCallback(localNetworks, networkCallback)
+        ownStatus.start(::abilities) { node?.setStatus(it) }
+        context.registerReceiver(
+            bluetoothReceiver,
+            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            Context.RECEIVER_NOT_EXPORTED,
+        )
+        context.registerReceiver(
+            screenReceiver, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED,
+        )
+        val missing = state.map { all -> all.devices.any { !it.isConnected && !it.isPaused } }.distinctUntilChanged()
+        bluetooth.start(scope, started, missing)
+        listenForCalls()
+    }
+
+    private fun handle(event: NodeEvent) {
+        val before = _state.value.devices.map { it.peer }
+        _state.update { it.after(event) }
+        if (event is NodeEvent.Paired || event is NodeEvent.PeerRemoved) store.paused = _state.value.paused
+        val after = _state.value.devices.map { it.peer }
+        if (after != before) {
+            try {
+                store.savePeers(after)
+            } catch (e: Exception) {
+                Log.e(TAG, "The device list could not be saved", e)
+            }
+            if (after.isEmpty() != before.isEmpty()) listenForCalls()
+        }
+        when (event) {
+            is NodeEvent.Paired -> _paired.tryEmit(event.peer)
+            is NodeEvent.CodeClosed -> _codeClosed.tryEmit(Unit)
+            is NodeEvent.WakeUp -> {
+                val caller = after.find { it.deviceId == event.deviceId }
+                if (caller != null) alert.ring(caller.deviceId, caller.name, overBluetooth = false)
+            }
+            else -> Unit
+        }
+        for (feature in features.get()) {
+            try {
+                feature.onEvent(event)
+            } catch (e: Exception) {
+                // One broken feature must not stop the others.
+                Log.e(TAG, "${feature.javaClass.simpleName} failed", e)
+            }
+        }
+    }
+
+    /** Sends a message if the device is connected. Never starts the link. */
+    fun send(deviceId: String, message: FeatureMessage): Boolean = try {
+        val running = node
+        running?.send(deviceId, message)
+        running != null
+    } catch (_: CoreException) {
+        false
+    }
+
+    fun isPc(deviceId: String): Boolean =
+        state.value.devices.any { it.peer.deviceId == deviceId && it.peer.kind == DeviceKind.PC }
+
+    fun connectedPcs(): List<String> =
+        state.value.devices.filter { it.isConnected && it.peer.kind == DeviceKind.PC }.map { it.peer.deviceId }
+
+    fun connectedDevices(): List<String> =
+        state.value.devices.filter { it.isConnected }.map { it.peer.deviceId }
+
+    /** What this device can do now. */
+    fun abilities() = features.get().flatMap { it.abilities }.distinct().sorted()
+
+    /** Tells other devices what this one can do now, after the user allowed or forbade something. */
+    fun refreshAbilities() = ownStatus.refresh()
+
+    /** The running node, or null. Does not start anything. */
+    val current: Node? get() = node
+
+    /** Runs [action] in the background with the running node, starting the link if necessary. */
+    suspend fun <T> withNode(action: (Node) -> T): T = withContext(Dispatchers.IO) {
+        // The user may have stopped the link from its notification. Only the open
+        // app gets here, so starting the service is allowed.
+        if (state.value.status == LinkStatus.Stopped) LinkService.start(context)
+        state.first { it.status != LinkStatus.Stopped }
+        val running = lifecycle.withLock { node } ?: throw CoreException.Stopped()
+        action(running)
+    }
+
+    val ownKind: DeviceKind
+        get() = if (context.resources.configuration.smallestScreenWidthDp >= TABLET_WIDTH_DP) {
+            DeviceKind.TABLET
+        } else {
+            DeviceKind.PHONE
+        }
+
+    /** Some brands leave a model number as the name, while the Bluetooth name is readable. */
+    private fun ownName(): String {
+        val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        if (!name.isNullOrBlank() && name != Build.MODEL) return name
+        return bluetooth.ownName ?: Build.MODEL
+    }
+
+    private fun describeThisDevice() = DeviceInfo(
+        name = ownName(),
+        kind = ownKind,
+        model = "${Build.MANUFACTURER} ${Build.MODEL}",
+        appVersion = BuildConfig.VERSION_NAME,
+    )
+
+    private companion object {
+        const val TAG = "LinkManager"
+        const val TABLET_WIDTH_DP = 600
+        val PORT: UShort = 47800u
+    }
+}

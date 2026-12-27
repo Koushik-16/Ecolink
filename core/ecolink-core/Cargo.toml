@@ -23,6 +23,7 @@ ed25519-dalek = "3"
 getrandom = "0.4"
 if-addrs = "0.16"
 mdns-sd = "0.23"
+ml-kem = { version = "0.3.8", features = ["getrandom", "zeroize"] }
 prost = "0.14"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"], optional = true }

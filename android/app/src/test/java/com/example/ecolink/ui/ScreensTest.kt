@@ -1,0 +1,396 @@
+package com.example.ecolink.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import com.example.ecolink.core.CommandInfo
+import com.example.ecolink.core.NowPlayingInfo
+import com.example.ecolink.core.PlayerInfo
+import com.example.ecolink.core.SimInfo
+import com.example.ecolink.core.SoundOutput
+import com.example.ecolink.ui.device.CommandsPanel
+import com.example.ecolink.ui.device.PlayerPanel
+import com.example.ecolink.ui.remote.RemoteContent
+import com.example.ecolink.ui.remote.RemotePage
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
+import com.example.ecolink.R
+import com.example.ecolink.calls.DialerValues
+import com.example.ecolink.core.AppInfo
+import com.example.ecolink.core.CallInfo
+import com.example.ecolink.core.CallMember
+import com.example.ecolink.core.CallRoute
+import com.example.ecolink.core.CallsInfo
+import com.example.ecolink.core.ContactInfo
+import com.example.ecolink.core.DeviceKind
+import com.example.ecolink.core.DeviceStatus
+import com.example.ecolink.core.FileEntry
+import com.example.ecolink.core.PeerRecord
+import com.example.ecolink.core.PhoneBookInfo
+import com.example.ecolink.core.RecentCallInfo
+import com.example.ecolink.core.SmsMessage
+import com.example.ecolink.core.SmsThread
+import com.example.ecolink.core.StreamKind
+import com.example.ecolink.core.StreamOptions
+import com.example.ecolink.core.Transfer
+import com.example.ecolink.core.TransferState
+import com.example.ecolink.files.SyncProgress
+import com.example.ecolink.files.SyncedFolder
+import com.example.ecolink.link.LinkState
+import com.example.ecolink.link.LinkStatus
+import com.example.ecolink.link.LinkedDevice
+import com.example.ecolink.streams.StreamKey
+import com.example.ecolink.streams.StreamState
+import com.example.ecolink.ui.apps.AppsContent
+import com.example.ecolink.ui.browse.GalleryTile
+import com.example.ecolink.ui.calls.CallScreen
+import com.example.ecolink.ui.calls.DialerTools
+import com.example.ecolink.ui.calls.PersonContent
+import com.example.ecolink.ui.device.AppStrip
+import com.example.ecolink.ui.device.ConnectButton
+import com.example.ecolink.ui.device.ControlGroup
+import com.example.ecolink.ui.device.ControlGroups
+import com.example.ecolink.ui.device.ControlState
+import com.example.ecolink.ui.device.ControlTiles
+import com.example.ecolink.ui.device.DeviceHeader
+import com.example.ecolink.ui.device.SoundPanel
+import com.example.ecolink.ui.device.SyncedFolders
+import com.example.ecolink.ui.device.controlsFor
+import com.example.ecolink.ui.device.stream
+import com.example.ecolink.ui.devices.DeviceActions
+import com.example.ecolink.ui.devices.DevicesContent
+import com.example.ecolink.ui.devices.Quick
+import com.example.ecolink.ui.devices.quickActions
+import com.example.ecolink.ui.messages.Conversation
+import com.example.ecolink.ui.messages.MessagesContent
+import com.example.ecolink.ui.settings.ReceiveFolderItem
+import com.example.ecolink.ui.setup.SetupContent
+import com.example.ecolink.ui.setup.SetupStep
+import com.example.ecolink.ui.theme.EcolinkTheme
+import com.example.ecolink.ui.transfers.TransferRow
+import com.example.ecolink.ui.viewer.Viewer
+import com.github.takahirom.roborazzi.captureRoboImage
+import java.io.ByteArrayOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+private const val PHONE = "w412dp-h915dp-port-xhdpi"
+private const val TABLET = "w1280dp-h800dp-land-mdpi"
+
+/**
+ * Every screen opens with real data. `recordRoborazziPlayDebug` also saves
+ * pictures to app/build/outputs/roborazzi.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, sdk = [36], qualifiers = PHONE)
+class ScreensTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val now = System.currentTimeMillis()
+    private val all = setOf("screen", "camera", "microphone", "system_audio", "speaker", "viewer")
+
+    private fun device(id: String, name: String, kind: DeviceKind, status: DeviceStatus?, vararg features: String) =
+        LinkedDevice(
+            PeerRecord(id, name, kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(), emptyList(), ByteArray(0)),
+            address = status?.let { "192.168.1.5:47800" }, latencyMs = status?.let { 8 }, status = status,
+            features = features.toSet(),
+        )
+
+    private fun status(percent: Int, charging: Boolean = false) = DeviceStatus(
+        percent.toUInt(), charging, 82_000_000_000u, 256_000_000_000u, "Galaxy Buds", emptyList(),
+        "wifi", 3u, 4u, "normal", 60u, false, false, emptyList(),
+    )
+
+    private val phone = device(
+        "p", "T2 Pro 5G", DeviceKind.PHONE, status(76), "files", "browse", "clipboard", "calls", "sms", "apps",
+        "screen", "camera", "microphone", "system_audio", "speaker", "sound_settings", "do_not_disturb", "viewer",
+    )
+    private val pc = device("c", "Study PC", DeviceKind.PC, status(41, true), "files", "browse", "speaker")
+    private val tablet = device("t", "Galaxy Tab S9 FE", DeviceKind.TABLET, null)
+
+    private val apps = listOf("Calendar", "Camera", "Chrome", "Gallery", "Maps", "Music", "Notes", "Photos").map {
+        AppInfo(it, it, icon(it))
+    }
+
+    private fun icon(name: String): ByteArray {
+        val picture = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        Canvas(picture).drawColor(Color.HSVToColor(floatArrayOf(name.hashCode().mod(360).toFloat(), 0.6f, 0.9f)))
+        return ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private fun picture(name: String, dark: Boolean = false, content: @Composable () -> Unit) {
+        rule.setContent { EcolinkTheme(dark, content) }
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(500)
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
+    }
+
+    @Composable
+    private fun Devices(devices: List<LinkedDevice>) = DevicesContent(
+        LinkState(LinkStatus.Running, devices), DeviceKind.TABLET, SnackbarHostState(), {}, {}, {},
+        DeviceActions(), staysOnline = devices.size != 3, onStayOnline = {},
+        progress = if (devices.size == 2) 3 to 0.4f else 0 to 0f,
+    )
+
+    @Test fun devices() = picture("devices") { Devices(listOf(phone, pc, tablet)) }
+    @Test fun devicesDark() = picture("devices-dark", dark = true) { Devices(listOf(phone, pc.copy(isPaused = true, address = null, status = null))) }
+    @Test fun welcome() = picture("welcome") { Devices(emptyList()) }
+    @Test @Config(qualifiers = TABLET) fun devicesTablet() = picture("devices-tablet") { Devices(listOf(phone, pc, tablet)) }
+
+    @Composable
+    private fun Panel() = Scaffold(topBar = { BackBar("", {}) { ConnectButton(false) {} } }) { insets ->
+        Column(Modifier.padding(insets).verticalScroll(rememberScrollState()).pageWidth().padding(16.dp)) {
+            val states = controlsFor(phone, all).map { control ->
+                val key = control.stream?.let { StreamKey("p", it.first, it.second) }
+                val options = StreamOptions(emptyList(), 1920u, 60u, 0u, null)
+                ControlState(control, key?.kind == StreamKind.SYSTEM_AUDIO, key, key?.let { StreamState(options) })
+            }
+            DeviceHeader(phone)
+            ControlTiles(states.filter { it.control.group == ControlGroup.Use }) {}
+            AppStrip(apps, {}, {})
+            SoundPanel(checkNotNull(phone.status), phone.features) { _, _ -> }
+            val camera = SyncedFolder("p", "1", "Camera")
+            SyncedFolders(
+                listOf(camera to SyncProgress(true, 12), camera.copy(name = "Documents") to SyncProgress(false)), {}, {}, {},
+            )
+            ControlGroups(states.filter { it.control.group != ControlGroup.Use }, { _, _ -> }, {})
+        }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h2300dp-port-xhdpi") fun panel() = picture("panel") { Panel() }
+    @Test fun panelDark() = picture("panel-dark", dark = true) { Panel() }
+    @Test @Config(qualifiers = TABLET) fun panelTablet() = picture("panel-tablet") { Panel() }
+
+    private val book = PhoneBookInfo(
+        listOf(
+            ContactInfo("Asha", listOf("+91 98765 43210", "080 5550 1234"), "1", true, listOf("Mobile", "Home")),
+            ContactInfo("Ravi", listOf("+91 91234 56789"), "2", false, listOf("Mobile")),
+        ),
+        listOf(
+            RecentCallInfo("Asha", "+91 98765 43210", now - 600_000, "missed", 0u, "1", "SIM 1"),
+            RecentCallInfo("", "080 1234 5678", now - 7_200_000, "outgoing", 65u, "2", ""),
+            RecentCallInfo("Ravi", "+91 91234 56789", now - 90_000_000, "incoming", 65u, "3", ""),
+        ),
+        emptyList(), blocked = emptyList(), canBlock = true, canEdit = true,
+    )
+    private val tools = DialerTools(DialerValues(listOf("On my way."), mapOf('2' to "+91 98765 43210")), message = { _, _ -> })
+    private val ringing = CallsInfo(
+        listOf(CallInfo("1", "+91 98765 43210", "Asha", "ringing", 0, false, false, emptyList())), false, emptyList(), true,
+    )
+    private val conference = CallsInfo(
+        listOf(
+            CallInfo(
+                "1", "", "Conference", "active", now - 65_000, true, false,
+                listOf(CallMember("2", "Asha", "1"), CallMember("3", "Ravi", "2")),
+            )
+        ),
+        false, emptyList(), true,
+    )
+    private val talking = CallsInfo(
+        listOf(CallInfo("1", "+91 98765 43210", "Asha", "active", now - 65_000, true, false, emptyList())), false,
+        listOf(CallRoute("1", "Earpiece", "earpiece", true), CallRoute("2", "Speaker", "speaker", false)), true,
+    )
+
+    @Composable
+    private fun Calls(calls: CallsInfo) = Scaffold { insets ->
+        CallScreen(calls, book, "", {}, Modifier.fillMaxSize().padding(insets), mapOf("c" to "Study PC"), tools = tools)
+    }
+
+    @Test fun ringingPhone() = picture("ringing_phone") { Calls(ringing) }
+    @Test fun conference() = picture("conference", dark = true) { Calls(conference) }
+    @Test fun person() = picture("person") {
+        Scaffold { insets ->
+            Column(Modifier.padding(insets).padding(16.dp).verticalScroll(rememberScrollState())) {
+                PersonContent("+91 98765 43210", book, tools, {}, {})
+            }
+        }
+    }
+
+    private val quiet = CallsInfo(emptyList(), false, emptyList(), false)
+
+    @Test fun dialerWithTwoPhones() = picture("dialer-two-phones") {
+        Scaffold { insets ->
+            CallScreen(
+                quiet, book, "", {}, Modifier.fillMaxSize().padding(insets),
+                phones = mapOf("p" to "T2 Pro 5G", "q" to "T2 Pro 5G (2)"), phone = "p",
+            )
+        }
+    }
+
+    @Test fun quickActionsFitInOneRow() {
+        assertEquals(listOf(Quick.Mirror, Quick.Calls, Quick.Files, Quick.Send), quickActions(phone))
+        assertEquals(listOf(Quick.Files, Quick.Send, Quick.Ring), quickActions(pc))
+        assertEquals(listOf(Quick.Wake, Quick.Send), quickActions(tablet))
+        assertEquals(listOf(Quick.Connect), quickActions(tablet.copy(isPaused = true)))
+        assertEquals(emptyList<Any>(), controlsFor(tablet.copy(isPaused = true), all))
+        val asking = phone.copy(features = setOf("calls_off"))
+        assertEquals(listOf(Quick.Calls, Quick.Send, Quick.Ring), quickActions(asking))
+    }
+
+    @Test fun dialer() = picture("dialer") { Calls(quiet) }
+    @Test @Config(qualifiers = TABLET) fun dialerTablet() = picture("dialer-tablet", dark = true) { Calls(quiet) }
+    @Test fun call() = picture("call") { Calls(talking) }
+    @Test fun ringing() = picture("ringing", dark = true) {
+        Calls(talking.copy(calls = talking.calls.map { it.copy(state = "ringing", connectedAtMs = 0) }))
+    }
+
+    private val threads = listOf(
+        SmsThread("1", "Asha", listOf("+1"), "See you at six then!", now - 60_000, 2u),
+        SmsThread("2", "", listOf("+91 80 1234"), "Your code is on its way", now - 9_000_000, 0u),
+    )
+    private val conversation = Conversation(
+        "1", "Asha", "+1",
+        listOf(
+            SmsMessage("3", "See you at six then!", now - 60_000, false, "received", "", emptyList()),
+            SmsMessage("2", "Yes, I will bring the tablet and the charger.", now - 120_000, true, "sent", "", emptyList()),
+            SmsMessage("1", "Are you coming today?", now - 180_000, false, "received", "", emptyList()),
+        ),
+        sending = mapOf("4" to SmsMessage("4", "Great", now, true, "failed", "", emptyList())),
+    )
+
+    @Composable
+    private fun Messages(open: Conversation?) =
+        MessagesContent(
+            threads, book, open, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
+            sims = listOf(SimInfo("1", "Private"), SimInfo("2", "Work")),
+        )
+
+    @Test fun messages() = picture("messages") { Messages(null) }
+    @Test fun conversation() = picture("conversation", dark = true) { Messages(conversation) }
+    @Test @Config(qualifiers = TABLET) fun messagesTablet() = picture("messages-tablet") { Messages(conversation) }
+
+    @Test
+    fun gallery() = picture("gallery") {
+        LazyVerticalGrid(GridCells.Adaptive(112.dp), contentPadding = PaddingValues(16.dp)) {
+            items(9) {
+                val type = if (it % 3 == 1) "video/mp4" else "image/jpeg"
+                val photo = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF3366AA.toInt() + it * 900) }
+                GalleryTile(FileEntry("$it", "a", false, 1u, 0, type), photo.asImageBitmap().takeIf { _ -> it != 5 }) {}
+            }
+        }
+    }
+
+    @Test fun touchpad() = picture("touchpad") { RemoteContent(true, {}, {}) }
+    @Test fun slides() = picture("slides", dark = true) { RemoteContent(true, {}, {}, RemotePage.Slides) }
+    @Test fun drawing() = picture("drawing") { RemoteContent(false, {}, {}, RemotePage.Drawing) }
+
+    @Test fun pcPanels() = picture("pc-panels") {
+        Scaffold { insets ->
+            Column(Modifier.padding(insets).padding(16.dp)) {
+                val outputs = listOf(SoundOutput("1", "Speakers", true), SoundOutput("2", "Headphones", false))
+                SoundPanel(status(80).copy(ringer = "", muted = true, outputs = outputs), setOf("sound_settings"), { _, _ -> })
+                val players = listOf(PlayerInfo("a", "Browser"), PlayerInfo("b", "Music"))
+                PlayerPanel(NowPlayingInfo("Music", "A song", "Somebody", true, 60_000, 200_000, ByteArray(0), players, "b"), { _, _ -> })
+                CommandsPanel(
+                    listOf(
+                        CommandInfo("1", "Lock", "lock", false), CommandInfo("2", "Shut down", "shut_down", true),
+                        CommandInfo("3", "Start backup", "run", false),
+                    ),
+                ) {}
+            }
+        }
+    }
+
+    @Test fun aHeldKeyBelongsToTheNextLetterOnly() {
+        val sent = mutableListOf<String>()
+        rule.setContent { EcolinkTheme { RemoteContent(true, { sent += "${it.action} ${it.text}" }, {}) } }
+        rule.onNodeWithText("Ctrl").performClick()
+        val field = rule.onNode(hasSetTextAction())
+        field.performTextInput("c")
+        field.performTextInput("Hi")
+        field.performTextReplacement("Ho")
+        field.performImeAction()
+        assertEquals(listOf("key ctrl+c", "text Hi", "key backspace", "text o", "key enter"), sent)
+    }
+
+    @Test fun tapsOnTheTouchpadAreClicks() {
+        val sent = mutableListOf<String>()
+        rule.setContent { EcolinkTheme { RemoteContent(true, { sent += it.action }, {}) } }
+        val pad = rule.onNodeWithContentDescription("Touchpad")
+        pad.performTouchInput { click() }
+        assertEquals(listOf("click"), sent)
+        sent.clear()
+        pad.performTouchInput {
+            advanceEventTime(1000)
+            down(0, center); down(1, center + Offset(60f, 0f)); advanceEventTime(50); up(0); up(1)
+        }
+        assertEquals(listOf("right_click"), sent)
+        sent.clear()
+        pad.performTouchInput {
+            advanceEventTime(1000)
+            down(center); moveBy(Offset(100f, 0f)); moveBy(Offset(40f, 0f)); up()
+        }
+        assertEquals(setOf("move"), sent.toSet())
+        sent.clear()
+        // A tap, and at once a drag: something is moved.
+        pad.performTouchInput {
+            advanceEventTime(1000)
+            down(center); advanceEventTime(30); up(); advanceEventTime(60)
+            down(center); moveBy(Offset(100f, 0f)); up()
+        }
+        assertEquals(listOf("click", "button_down", "move", "button_up"), sent)
+    }
+
+    @Test fun apps() = picture("apps") { AppsContent(apps, {}, {}) }
+    @Test fun viewer() = picture("viewer") { Viewer("T2 Pro 5G", null, true, true, false, {}, {}, {}, {}) }
+
+    @Test fun setup() = picture("setup") {
+        SetupContent(
+            listOf(
+                SetupStep(R.drawable.ic_wifi, R.string.setup_network_title, R.string.setup_network_text, R.string.setup_allow, true) {},
+                SetupStep(R.drawable.ic_bell, R.string.setup_notifications_title, R.string.setup_notifications_text, R.string.setup_allow, false) {},
+                SetupStep(R.drawable.ic_bluetooth, R.string.setup_bluetooth_title, R.string.setup_bluetooth_text, R.string.setup_allow, false) {},
+                SetupStep(R.drawable.ic_battery, R.string.setup_battery_title, R.string.setup_battery_text, R.string.setup_open, false) {},
+            ),
+            canContinue = true, onDone = {},
+        )
+    }
+
+    @Test fun transfers() = picture("transfers") {
+        Scaffold { insets ->
+            Column(Modifier.padding(insets).padding(16.dp)) {
+                Group(Modifier.padding(bottom = 16.dp)) { ReceiveFolderItem("From my devices", {}, {}) }
+                TransferState.entries.forEachIndexed { index, state ->
+                    ListRow(index, TransferState.entries.size) {
+                        TransferRow(
+                            Transfer("$index", "p", "Holiday video $index.mp4", index % 2 == 0, state, 90_000_000u, 40_000_000u, null, null),
+                            "T2 Pro 5G", null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

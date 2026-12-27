@@ -6,11 +6,13 @@ mod discovery;
 mod error;
 mod identity;
 mod introduce;
+mod kx;
 mod media;
 mod model;
 mod net;
 mod node;
 mod pairing;
+mod radio;
 #[cfg(feature = "store")]
 mod store;
 mod tls;
@@ -35,10 +37,13 @@ pub use store::{LogEntry, Store};
 pub use proto::app_message::FeatureMessage;
 pub use proto::stream_control::StreamAction;
 pub use proto::{
-    CallInfo, CallInput, CallRoute, CallsInfo, CameraOptions, ClipboardItem, ContactInfo, DeviceStatus,
-    FileEntry, FolderPage, NotificationButton, NotificationInfo, NotificationInput, NowPlayingInfo,
-    PhoneBookInfo, PlayerCommand, PointerInput, RecentCallInfo, StreamInfo, StreamOptions,
+    AppInfo, AppList, AppsRequest, CallInfo, CallInput, CallMember, CallRoute, CallsInfo, CameraOptions,
+    CaptureRequest, ClipboardItem, CommandInfo, CommandList, ContactInfo, DeviceStatus, FileEntry, FolderPage, NotificationButton, NotificationInfo,
+    NotificationInput, NowPlayingInfo, OpenApp, PhoneBookInfo, PlayerCommand, PlayerInfo, PointerInput, RecentCallInfo,
+    SettingInput, SimInfo, SmsAttachment, SmsMessage, SmsPage, SmsRequest, SmsResult, SmsSend, SmsThread, SmsThreads, SoundOutput, StreamInfo,
+    StreamOptions,
 };
+pub use radio::{RadioChannel, RadioLink};
 pub use transfer::{FileHandle, FileSource, Transfer, TransferState};
 pub use wake::{WakeCall, check_wake_call};
 

@@ -7,7 +7,8 @@ use prost::Message;
 use crate::{CoreError, DeviceInfo, DeviceKind, identity, model::clean_text, proto};
 
 const PREFIX: &str = "ecolink:";
-const VERSION: u32 = 1;
+/// 2: devices have to support the post-quantum key exchange.
+const VERSION: u32 = 2;
 const MAX_FAILURES: u8 = 5;
 pub(crate) const SECRET_LEN: usize = 16;
 
@@ -51,8 +52,10 @@ impl ScannedOffer {
         let bytes = BASE64_URL_SAFE_NO_PAD.decode(encoded).map_err(|_| CoreError::InvalidCode)?;
         let offer =
             proto::PairingOffer::decode(bytes.as_slice()).map_err(|_| CoreError::InvalidCode)?;
-        if offer.version > VERSION {
-            return Err(CoreError::UnsupportedVersion);
+        match offer.version {
+            VERSION => {}
+            0 => return Err(CoreError::InvalidCode),
+            _ => return Err(CoreError::UnsupportedVersion),
         }
         let endpoints: Vec<SocketAddr> = offer
             .endpoints
@@ -192,10 +195,12 @@ mod tests {
     }
 
     #[test]
-    fn newer_codes_ask_for_an_update() {
-        let offer = proto::PairingOffer { version: 2, ..Default::default() };
-        let text = format!("{PREFIX}{}", BASE64_URL_SAFE_NO_PAD.encode(offer.encode_to_vec()));
-        assert_eq!(inspect_code(text), Err(CoreError::UnsupportedVersion));
+    fn codes_of_other_versions_ask_for_an_update() {
+        for version in [1, 3] {
+            let offer = proto::PairingOffer { version, ..Default::default() };
+            let text = format!("{PREFIX}{}", BASE64_URL_SAFE_NO_PAD.encode(offer.encode_to_vec()));
+            assert_eq!(inspect_code(text), Err(CoreError::UnsupportedVersion));
+        }
     }
 
     #[test]

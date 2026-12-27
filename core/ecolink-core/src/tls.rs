@@ -1,5 +1,8 @@
 //! TLS 1.3 with raw Ed25519 public keys (RFC 7250) instead of certificates.
 //! Each side proves it owns its key; the caller decides which keys to trust.
+//!
+//! The key exchange is always hybrid post-quantum, see `kx`. There is no
+//! fallback: a device that cannot do it is refused.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,6 +12,9 @@ use quinn::{ClientConfig, IdleTimeout, ServerConfig, TransportConfig};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{AlwaysResolvesClientRawPublicKeys, Resumption};
 use rustls::crypto::{CryptoProvider, ring, verify_tls13_signature_with_raw_key};
+use rustls::crypto::ring::cipher_suite::{
+    TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
+};
 use rustls::pki_types::{
     CertificateDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime,
 };
@@ -20,7 +26,7 @@ use rustls::{
     SignatureScheme,
 };
 
-use crate::{CoreError, identity::Identity};
+use crate::{CoreError, identity::Identity, kx::X25519MlKem768};
 
 const ALPN: &[u8] = b"ecolink/1";
 pub(crate) const SERVER_NAME: &str = "ecolink";
@@ -44,11 +50,23 @@ pub(crate) fn peer_key(connection: &quinn::Connection) -> Option<[u8; 32]> {
 }
 
 /// `ring` has no post-quantum key exchange, which is why rustls deprecates it.
-/// It is kept because it cross-compiles to Android without extra tools and the
-/// sessions stay on the local network. Swap it here if that changes.
+/// It is kept because it cross-compiles to Android without extra tools; `kx`
+/// adds what is missing.
+///
+/// The first cipher is the one that devices agree on. QUIC does not start
+/// without AES-128: the standard demands it for the very first packets, which
+/// are hidden with a key that everybody knows.
 #[allow(deprecated)]
 fn crypto_provider() -> Arc<CryptoProvider> {
-    Arc::new(ring::default_provider())
+    Arc::new(CryptoProvider {
+        cipher_suites: vec![
+            TLS13_AES_256_GCM_SHA384,
+            TLS13_CHACHA20_POLY1305_SHA256,
+            TLS13_AES_128_GCM_SHA256,
+        ],
+        kx_groups: vec![&X25519MlKem768],
+        ..ring::default_provider()
+    })
 }
 
 fn certified_key(identity: &Identity) -> Result<Arc<CertifiedKey>, CoreError> {
@@ -61,9 +79,10 @@ fn certified_key(identity: &Identity) -> Result<Arc<CertifiedKey>, CoreError> {
 
 fn transport() -> Arc<TransportConfig> {
     let mut transport = TransportConfig::default();
-    // A dead link must be noticed fast enough to reconnect within 15 s.
+    // Phones stop for a while when they are locked. A short sleep must not end the session.
+    // A changed network is noticed at once, without this timeout; see `network_changed`.
     transport.keep_alive_interval(Some(Duration::from_secs(4)));
-    transport.max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(12)).unwrap()));
+    transport.max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(30)).unwrap()));
     // Room for a full-speed file transfer on fast Wi-Fi.
     transport.stream_receive_window((8u32 * 1024 * 1024).into());
     transport.receive_window((32u32 * 1024 * 1024).into());
@@ -72,7 +91,7 @@ fn transport() -> Arc<TransportConfig> {
     Arc::new(transport)
 }
 
-pub(crate) fn server_config(identity: &Identity) -> Result<ServerConfig, CoreError> {
+fn server_tls(identity: &Identity) -> Result<rustls::ServerConfig, CoreError> {
     let provider = crypto_provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -81,15 +100,21 @@ pub(crate) fn server_config(identity: &Identity) -> Result<ServerConfig, CoreErr
         .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(certified_key(identity)?)));
     tls.alpn_protocols = vec![ALPN.to_vec()];
     tls.send_tls13_tickets = 0;
-    let crypto = QuicServerConfig::try_from(tls).map_err(tls_setup)?;
+    Ok(tls)
+}
+
+pub(crate) fn server_config(identity: &Identity) -> Result<ServerConfig, CoreError> {
+    let crypto = QuicServerConfig::try_from(server_tls(identity)?).map_err(tls_setup)?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
     config.transport_config(transport());
     Ok(config)
 }
 
-/// Configuration for a connection that only accepts the device owning `expected`.
-pub(crate) fn client_config(identity: &Identity, expected: [u8; 32]) -> Result<ClientConfig, CoreError> {
-    let provider = crypto_provider();
+fn client_tls(
+    identity: &Identity,
+    expected: [u8; 32],
+    provider: Arc<CryptoProvider>,
+) -> Result<rustls::ClientConfig, CoreError> {
     let mut tls = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(tls_setup)?
@@ -98,6 +123,12 @@ pub(crate) fn client_config(identity: &Identity, expected: [u8; 32]) -> Result<C
         .with_client_cert_resolver(Arc::new(AlwaysResolvesClientRawPublicKeys::new(certified_key(identity)?)));
     tls.alpn_protocols = vec![ALPN.to_vec()];
     tls.resumption = Resumption::disabled();
+    Ok(tls)
+}
+
+/// Configuration for a connection that only accepts the device owning `expected`.
+pub(crate) fn client_config(identity: &Identity, expected: [u8; 32]) -> Result<ClientConfig, CoreError> {
+    let tls = client_tls(identity, expected, crypto_provider())?;
     let crypto = QuicClientConfig::try_from(tls).map_err(tls_setup)?;
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(transport());
@@ -218,5 +249,146 @@ impl ClientCertVerifier for AnyDevice {
 
     fn requires_raw_public_keys(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::process::{Child, Command, Stdio};
+
+    use rustls::{CipherSuite, ClientConnection, NamedGroup, ServerConnection};
+
+    use super::*;
+    use crate::generate_identity;
+
+    fn identity() -> Identity {
+        Identity::from_bytes(&generate_identity()).unwrap()
+    }
+
+    fn client(expected: [u8; 32], provider: Arc<CryptoProvider>) -> ClientConnection {
+        let config = client_tls(&identity(), expected, provider).unwrap();
+        ClientConnection::new(Arc::new(config), SERVER_NAME.try_into().unwrap()).unwrap()
+    }
+
+    fn handshake(client: &mut ClientConnection, server: &mut ServerConnection) -> Result<(), Error> {
+        while client.is_handshaking() || server.is_handshaking() {
+            let mut bytes = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut bytes).unwrap();
+            }
+            let mut unread = bytes.as_slice();
+            while !unread.is_empty() {
+                server.read_tls(&mut unread).unwrap();
+                server.process_new_packets()?;
+            }
+            let mut bytes = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut bytes).unwrap();
+            }
+            let mut unread = bytes.as_slice();
+            while !unread.is_empty() {
+                client.read_tls(&mut unread).unwrap();
+                client.process_new_packets()?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sessions_are_post_quantum_and_have_no_fallback() {
+        let me = identity();
+        let server = || ServerConnection::new(Arc::new(server_tls(&me).unwrap())).unwrap();
+
+        let (mut client_side, mut server_side) = (client(me.sign_public, crypto_provider()), server());
+        handshake(&mut client_side, &mut server_side).unwrap();
+        let group = client_side.negotiated_key_exchange_group().unwrap().name();
+        assert_eq!(group, NamedGroup::X25519MLKEM768);
+        let cipher = client_side.negotiated_cipher_suite().unwrap().suite();
+        assert_eq!(cipher, CipherSuite::TLS13_AES_256_GCM_SHA384);
+
+        // Version 0.1.0 of EcoLink could do X25519 only.
+        #[allow(deprecated)]
+        let classical = client(me.sign_public, Arc::new(ring::default_provider()));
+        let result = handshake(&mut { classical }, &mut server());
+        assert_eq!(result, Err(PeerIncompatible::NoKxGroupsInCommon.into()));
+    }
+
+    struct Tool(Child);
+
+    impl Drop for Tool {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn openssl(arguments: &str) -> Command {
+        let mut command = Command::new("openssl");
+        command.args(arguments.split(' ')).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+    }
+
+    /// Our key exchange against an independent one, in both directions.
+    /// `cargo test -p ecolink-core --lib openssl -- --ignored`
+    #[test]
+    #[ignore = "needs OpenSSL 3.5 or newer"]
+    fn openssl_agrees() {
+        let me = identity();
+
+        // OpenSSL calls us.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let command =
+            format!("s_client -connect 127.0.0.1:{port} -groups X25519MLKEM768 -enable_server_rpk -enable_client_rpk -alpn ecolink/1");
+        let mut tool = Tool(openssl(&command).spawn().unwrap());
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut server = ServerConnection::new(Arc::new(server_tls(&me).unwrap())).unwrap();
+        // It has no device key and is refused, but only after the key exchange.
+        let refused = server.complete_io(&mut stream).unwrap_err();
+        assert!(refused.to_string().contains("certificate"), "{refused}");
+        drop(stream);
+        let _ = tool.0.wait();
+        let mut said = String::new();
+        tool.0.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+        assert!(said.contains("X25519MLKEM768") && said.contains("TLS_AES_256_GCM_SHA384"), "{said}");
+
+        // We call OpenSSL, which has the same device key.
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name).to_str().unwrap().replace('\\', "/");
+        let (der, key, certificate) = (path("key.der"), path("key.pem"), path("certificate.pem"));
+        std::fs::write(&der, me.sign_key_pkcs8().as_slice()).unwrap();
+        for command in [
+            format!("pkey -inform DER -in {der} -out {key}"),
+            format!("req -x509 -new -key {key} -subj /CN=ecolink -out {certificate}"),
+        ] {
+            let done = openssl(&command).output().unwrap();
+            assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        }
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let command = format!(
+            "s_server -accept 127.0.0.1:{port} -key {key} -cert {certificate} -groups X25519MLKEM768 \
+             -enable_server_rpk -enable_client_rpk -verify 1 -alpn ecolink/1 -rev"
+        );
+        let _tool = Tool(openssl(&command).spawn().unwrap());
+        let mut stream = (0..50)
+            .find_map(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                TcpStream::connect(("127.0.0.1", port)).ok()
+            })
+            .expect("OpenSSL does not answer");
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut client = client(me.sign_public, crypto_provider());
+        while client.is_handshaking() {
+            client.complete_io(&mut stream).unwrap();
+        }
+        // With -rev it sends every line back in reverse.
+        client.writer().write_all(b"hello\n").unwrap();
+        let mut answer = [0; 6];
+        rustls::Stream::new(&mut client, &mut stream).read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"olleh\n");
+        assert_eq!(client.negotiated_key_exchange_group().unwrap().name(), NamedGroup::X25519MLKEM768);
     }
 }

@@ -6,6 +6,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::identity::device_id;
@@ -37,7 +38,7 @@ fn new_peer(own: DeviceKind, from: DeviceKind, other: proto::Introduction) -> Op
         return None;
     }
     let mut endpoints = other.endpoints;
-    endpoints.retain(|e| e.parse::<SocketAddr>().is_ok());
+    endpoints.retain(|e| is_local(e));
     endpoints.truncate(MAX_ENDPOINTS);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     Some(PeerRecord {
@@ -51,14 +52,21 @@ fn new_peer(own: DeviceKind, from: DeviceKind, other: proto::Introduction) -> Op
         paired_at_ms: now.as_millis().try_into().unwrap_or(0),
         wake_macs: Vec::new(),
         introduced: Vec::new(),
+        wake_secret: Vec::new(),
     })
+}
+
+/// Only devices in the same network, never an address on the internet.
+fn is_local(endpoint: &str) -> bool {
+    matches!(endpoint.parse(), Ok(SocketAddr::V4(a))
+        if a.port() != 0 && (a.ip().is_private() || a.ip().is_link_local() || a.ip().is_loopback()))
 }
 
 impl Inner {
     /// On the PC: tells a device that has just connected and the other connected
     /// ones about each other, unless both have confirmed that before.
     pub(crate) fn introduce(&self, id: &str) {
-        if self.device.kind != DeviceKind::Pc {
+        if self.device.kind != DeviceKind::Pc || !self.introduces.load(Ordering::Relaxed) {
             return;
         }
         let connected: Vec<String> =
@@ -138,7 +146,7 @@ mod tests {
             name: "Tab\n".into(),
             kind: kind.to_proto(),
             model: "Test".into(),
-            endpoints: vec!["192.168.1.7:47800".into(), "nonsense".into()],
+            endpoints: vec!["192.168.1.7:47800".into(), "nonsense".into(), "8.8.8.8:47800".into()],
         }
     }
 

@@ -15,7 +15,7 @@ use tokio::sync::{Semaphore, watch};
 
 use crate::node::{Inner, NodeEvent, lock};
 use crate::proto::{FileAnswer, FileOffer, FileResult, StreamHeader, stream_header::Content};
-use crate::{CoreError, identity, wire};
+use crate::{CoreError, identity, radio, wire};
 
 const BUFFER: usize = 1024 * 1024;
 const REPORT_INTERVAL: Duration = Duration::from_millis(250);
@@ -310,7 +310,7 @@ async fn send_until_done(
     loop {
         let current = wish.clone();
         let attempt = async {
-            let Some(connection) = inner.wait_for_session(device_id).await else {
+            let Some(connection) = inner.wait_for_session(device_id, offer.size > radio::MAX_FILE).await else {
                 return Err(Stop::Failed("the device was unpaired".into()));
             };
             let _slot = queue.acquire().await;
@@ -353,7 +353,7 @@ async fn send_until_done(
 /// A receiver that was away or paused still keeps its part of a cancelled file.
 /// Offering the file once more and cancelling it at once removes that part.
 async fn withdraw(inner: &Inner, device_id: &str, offer: &FileOffer) {
-    let Some(connection) = inner.wait_for_session(device_id).await else { return };
+    let Some(connection) = inner.wait_for_session(device_id, false).await else { return };
     let Ok((mut send, mut receive)) = connection.open_bi().await else { return };
     let header = StreamHeader { content: Some(Content::File(offer.clone())) };
     if wire::send_frame(&mut send, &header).await.is_ok() {
