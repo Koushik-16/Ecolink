@@ -22,7 +22,9 @@ import com.example.ecolink.history.ActivityLog
 import com.example.ecolink.link.Feature
 import com.example.ecolink.link.Front
 import com.example.ecolink.link.LinkManager
+import com.example.ecolink.link.Part
 import com.example.ecolink.link.backgroundScope
+import com.example.ecolink.link.part
 import com.example.ecolink.ui.setup.isGranted
 import com.example.ecolink.ui.viewer.ViewerActivity
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -132,6 +134,13 @@ class StreamCenter @Inject constructor(
             is NodeEvent.SessionDown -> forget(event.deviceId)
             is NodeEvent.PeerRemoved -> forget(event.deviceId)
             else -> Unit
+        }
+    }
+
+    override fun onTurnedOff(parts: Set<Part>) {
+        val all = requests.keys + running.value.keys + pictures.value.keys + arrived.keys
+        for (key in all.filter { it.kind.part in parts }) {
+            if (requests.containsKey(key)) declined(key) else stop(key)
         }
     }
 

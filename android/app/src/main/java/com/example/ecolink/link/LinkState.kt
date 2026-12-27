@@ -11,7 +11,9 @@ data class LinkedDevice(
     val latencyMs: Int? = null,
     val status: DeviceStatus? = null,
     /** What the connected device can do; see `NodeConfig.features` in the core. */
-    val features: Set<String> = emptySet(),
+    val offered: Set<String> = emptySet(),
+    /** What the user has turned off on this device. */
+    val off: Set<Part> = emptySet(),
     /** The name to show: with a number if several devices have the same one. */
     val label: String = peer.name,
     /** The user has disconnected it for now, on this device. */
@@ -22,6 +24,9 @@ data class LinkedDevice(
     val through: String? = null,
 ) {
     val isConnected: Boolean get() = address != null
+
+    /** What can be used now: offered there, and not turned off here. */
+    val features: Set<String> = usable(offered, off)
 
     /** Without a network in common: slower, and without live pictures and sound. */
     val isOverBluetooth: Boolean get() = address?.substringBefore(':') == "bluetooth"
@@ -48,6 +53,8 @@ data class LinkState(
     val devices: List<LinkedDevice> = emptyList(),
     /** Ids of the devices the user has disconnected. */
     val paused: Set<String> = emptySet(),
+    /** What the user has turned off on this device. */
+    val off: Set<Part> = emptySet(),
 ) {
     val connectedCount: Int get() = devices.count { it.isConnected }
 
@@ -58,6 +65,20 @@ data class LinkState(
     fun after(event: NodeEvent): LinkState = changed(event).completed()
 
     fun withPaused(ids: Set<String>): LinkState = copy(paused = ids).completed()
+
+    fun withOff(parts: Set<Part>): LinkState = copy(off = parts).completed()
+
+    /** What has become usable since [before], by device. Only for devices that were connected then too. */
+    fun gainedSince(before: LinkState): Map<String, Set<String>> = differences(before) { old, new -> new - old }
+
+    fun lostSince(before: LinkState): Map<String, Set<String>> = differences(before) { old, new -> old - new }
+
+    private fun differences(before: LinkState, compare: (Set<String>, Set<String>) -> Set<String>) = buildMap {
+        for (device in devices.filter { it.isConnected }) {
+            val old = before.devices.find { it.peer.deviceId == device.peer.deviceId && it.isConnected } ?: continue
+            compare(old.features, device.features).takeIf { it.isNotEmpty() }?.let { put(device.peer.deviceId, it) }
+        }
+    }
 
     /** [ids] are the devices that have sent nothing for a while. */
     fun withQuiet(ids: Set<String>): LinkState {
@@ -72,10 +93,10 @@ data class LinkState(
             all.map { device ->
                 val isPaused = device.peer.deviceId in paused
                 val through = device.hub?.let { hub -> all.find { it.peer.deviceId == hub }?.label }
-                if (device.isPaused == isPaused && device.through == through) {
+                if (device.isPaused == isPaused && device.through == through && device.off == off) {
                     device
                 } else {
-                    device.copy(isPaused = isPaused, through = through)
+                    device.copy(isPaused = isPaused, through = through, off = off)
                 }
             }
         }
@@ -90,12 +111,12 @@ data class LinkState(
         is NodeEvent.SessionUp ->
             // While connected, only the way has changed. The status stays until the next one arrives.
             update(event.deviceId) {
-                LinkedDevice(it.peer, event.address, status = it.status, features = event.features.toSet())
+                LinkedDevice(it.peer, event.address, status = it.status, offered = event.features.toSet())
             }
         is NodeEvent.SessionDown -> update(event.deviceId) { LinkedDevice(it.peer) }
         is NodeEvent.Status -> update(event.deviceId) {
-            val current = event.status.features.toSet().ifEmpty { it.features }
-            if (it.isConnected) it.copy(status = event.status, features = current) else it
+            val current = event.status.features.toSet().ifEmpty { it.offered }
+            if (it.isConnected) it.copy(status = event.status, offered = current) else it
         }
         is NodeEvent.Latency -> update(event.deviceId) {
             // A late measurement must not bring a closed connection back.

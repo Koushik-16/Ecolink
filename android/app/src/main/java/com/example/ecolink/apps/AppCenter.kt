@@ -64,6 +64,10 @@ class AppCenter @Inject constructor(
         }
     }
 
+    override fun onGone(deviceId: String, gone: Set<String>) {
+        if ("apps" in gone) _others.update { it - deviceId }
+    }
+
     // ---- Other devices ----
 
     /** Asks for the apps of another device; they appear in [others]. */

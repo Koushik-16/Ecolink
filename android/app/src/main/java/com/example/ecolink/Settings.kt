@@ -3,6 +3,7 @@ package com.example.ecolink
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.example.ecolink.link.Part
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,6 +25,8 @@ class Settings @Inject constructor(@ApplicationContext context: Context) {
         val stayConnected: Boolean = true,
         /** Offers to play sound through headphones that are connected to another device. */
         val offerHeadphones: Boolean = true,
+        /** What this device neither offers to others nor uses with them. */
+        val off: Set<Part> = emptySet(),
         /** Folder for received files, chosen in Android's picker; null for Downloads/EcoLink. */
         val receiveTree: String? = null,
         /** The same folder was also added for other devices to look through. */
@@ -48,6 +51,7 @@ class Settings @Inject constructor(@ApplicationContext context: Context) {
             putBoolean(RECEIVE_CLIPBOARD, new.receiveClipboard)
             putBoolean(STAY_CONNECTED, new.stayConnected)
             putBoolean(OFFER_HEADPHONES, new.offerHeadphones)
+            putStringSet(OFF, new.off.map { it.key }.toSet())
             putString(RECEIVE_TREE, new.receiveTree)
             putBoolean(RECEIVE_TREE_SHARED, new.isReceiveTreeShared)
             putStringSet(APPS, new.notifyingApps.map { (id, name) -> "$id $name" }.toSet())
@@ -61,6 +65,7 @@ class Settings @Inject constructor(@ApplicationContext context: Context) {
         receiveClipboard = preferences.getBoolean(RECEIVE_CLIPBOARD, true),
         stayConnected = preferences.getBoolean(STAY_CONNECTED, true),
         offerHeadphones = preferences.getBoolean(OFFER_HEADPHONES, true),
+        off = preferences.getStringSet(OFF, null).orEmpty().let { keys -> Part.entries.filter { it.key in keys }.toSet() },
         receiveTree = preferences.getString(RECEIVE_TREE, null),
         isReceiveTreeShared = preferences.getBoolean(RECEIVE_TREE_SHARED, false),
         notifyingApps = pairs(APPS),
@@ -78,6 +83,7 @@ class Settings @Inject constructor(@ApplicationContext context: Context) {
         const val RECEIVE_CLIPBOARD = "receive_clipboard"
         const val STAY_CONNECTED = "stay_connected"
         const val OFFER_HEADPHONES = "offer_headphones"
+        const val OFF = "parts_off"
         const val RECEIVE_TREE = "receive_tree"
         const val RECEIVE_TREE_SHARED = "receive_tree_shared"
         const val APPS = "notifying_apps"

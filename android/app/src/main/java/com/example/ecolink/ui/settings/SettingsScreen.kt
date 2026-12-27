@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,8 @@ import com.example.ecolink.input.RemoteInput
 import com.example.ecolink.notifications.NotificationCenter
 import com.example.ecolink.sms.SmsCenter
 import com.example.ecolink.link.LinkManager
+import com.example.ecolink.link.Part
+import com.example.ecolink.link.isOn
 import com.example.ecolink.ui.BackBar
 import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.Item
@@ -87,7 +90,7 @@ private val MEDIA_PERMISSIONS = arrayOf(
 )
 
 @Composable
-fun SettingsScreen(onClose: () -> Unit, model: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(onClose: () -> Unit, onParts: () -> Unit, model: SettingsViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val values by model.settings.values.collectAsStateWithLifecycle()
     val media = live { context.isGranted(Manifest.permission.READ_MEDIA_IMAGES) }
@@ -107,6 +110,14 @@ fun SettingsScreen(onClose: () -> Unit, model: SettingsViewModel = hiltViewModel
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).pageWidth()
                 .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
         ) {
+            Group(Modifier.padding(top = 8.dp)) {
+                val off = Part.entries.count { !it.isOn(values.off) }
+                Item(
+                    stringResource(R.string.parts_title), icon = R.drawable.ic_controls, onClick = onParts,
+                    text = if (off == 0) stringResource(R.string.parts_all_on)
+                    else pluralStringResource(R.plurals.parts_off, off, off),
+                )
+            }
             if (model.calls.hasPhone) {
                 CallSettings(model.calls)
                 DialerOptions(model.dialer, model.calls)

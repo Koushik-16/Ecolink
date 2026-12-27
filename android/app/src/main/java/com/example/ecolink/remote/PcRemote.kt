@@ -32,6 +32,10 @@ class PcRemote @Inject constructor(private val link: LinkManager) : Feature {
         }
     }
 
+    override fun onGone(deviceId: String, gone: Set<String>) {
+        if ("commands" in gone) _commands.update { it - deviceId }
+    }
+
     fun run(deviceId: String, command: String): Boolean = link.send(deviceId, FeatureMessage.RunCommand(command))
 
     fun send(deviceId: String, input: PointerInput): Boolean = link.send(deviceId, FeatureMessage.PointerInput(input))

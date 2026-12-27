@@ -118,7 +118,6 @@ class SmsCenter @Inject constructor(
 
     override fun onEvent(event: NodeEvent) {
         when (event) {
-            is NodeEvent.SessionUp -> scope.launch { sendThreads(listOf(event.deviceId)) }
             is NodeEvent.SessionDown -> forget(event.deviceId)
             is NodeEvent.PeerRemoved -> forget(event.deviceId)
             is NodeEvent.Message -> when (val message = event.message) {
@@ -134,6 +133,14 @@ class SmsCenter @Inject constructor(
             }
             else -> Unit
         }
+    }
+
+    override fun onConnected(deviceId: String) {
+        scope.launch { sendThreads(listOf(deviceId)) }
+    }
+
+    override fun onGone(deviceId: String, gone: Set<String>) {
+        if ("sms" in gone) forget(deviceId)
     }
 
     // ---- Messages of connected phones ----

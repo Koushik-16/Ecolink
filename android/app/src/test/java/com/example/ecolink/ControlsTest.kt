@@ -20,7 +20,7 @@ class ControlsTest {
     private fun device(kind: DeviceKind, vararg features: String, connected: Boolean = true) = LinkedDevice(
         PeerRecord("id", "Name", kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(), emptyList(), ByteArray(0)),
         address = if (connected) "192.168.1.5:47800" else null,
-        features = features.toSet(),
+        offered = features.toSet(),
     )
 
     @Test

@@ -53,13 +53,16 @@ class NotificationCenter @Inject constructor(
 
     override fun onEvent(event: NodeEvent) {
         when (event) {
-            is NodeEvent.SessionUp -> if (link.isPc(event.deviceId)) scope.launch { sendAll(event.deviceId) }
             is NodeEvent.Message -> {
                 val input = (event.message as? FeatureMessage.NotificationInput)?.v1 ?: return
                 scope.launch { react(input) }
             }
             else -> Unit
         }
+    }
+
+    override fun onConnected(deviceId: String) {
+        if (link.isPc(deviceId)) scope.launch { sendAll(deviceId) }
     }
 
     fun attach(service: NotificationListenerService) {

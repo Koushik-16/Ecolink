@@ -82,8 +82,6 @@ class Player @Inject constructor(
 
     override fun onEvent(event: NodeEvent) {
         when (event) {
-            is NodeEvent.SessionUp ->
-                if (link.isPc(event.deviceId)) scope.launch { if (current != null) sendTo(listOf(event.deviceId)) }
             is NodeEvent.SessionDown -> _others.update { it - event.deviceId }
             is NodeEvent.PeerRemoved -> _others.update { it - event.deviceId }
             is NodeEvent.Message -> when (val message = event.message) {
@@ -95,6 +93,14 @@ class Player @Inject constructor(
             }
             else -> Unit
         }
+    }
+
+    override fun onConnected(deviceId: String) {
+        if (link.isPc(deviceId)) scope.launch { if (current != null) sendTo(listOf(deviceId)) }
+    }
+
+    override fun onGone(deviceId: String, gone: Set<String>) {
+        if ("player" in gone) _others.update { it - deviceId }
     }
 
     /** [playerId] is one of [NowPlayingInfo.players], or empty for the one that is shown. */

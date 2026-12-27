@@ -188,11 +188,6 @@ class CallCenter @Inject constructor(
 
     override fun onEvent(event: NodeEvent) {
         when (event) {
-            is NodeEvent.SessionUp -> scope.launch {
-                if (event.deviceId !in targets()) return@launch
-                sendBook(event.deviceId)
-                if (own.value.calls.isNotEmpty()) link.send(event.deviceId, FeatureMessage.Calls(own.value))
-            }
             is NodeEvent.SessionDown -> forget(event.deviceId)
             is NodeEvent.PeerRemoved -> forget(event.deviceId)
             is NodeEvent.Message -> when (val message = event.message) {
@@ -211,6 +206,18 @@ class CallCenter @Inject constructor(
             }
             else -> Unit
         }
+    }
+
+    override fun onConnected(deviceId: String) {
+        scope.launch {
+            if (deviceId !in targets()) return@launch
+            sendBook(deviceId)
+            if (own.value.calls.isNotEmpty()) link.send(deviceId, FeatureMessage.Calls(own.value))
+        }
+    }
+
+    override fun onGone(deviceId: String, gone: Set<String>) {
+        if ("calls" in gone) forget(deviceId)
     }
 
     private fun forget(deviceId: String) {

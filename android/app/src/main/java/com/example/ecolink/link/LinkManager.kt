@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import com.example.ecolink.Settings as Choices
 import com.example.ecolink.BuildConfig
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.DeviceInfo
@@ -26,6 +27,8 @@ import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.core.NodeListener
 import com.example.ecolink.core.PairingCode
 import com.example.ecolink.core.PeerRecord
+import com.example.ecolink.core.StreamAction
+import com.example.ecolink.core.StreamKind
 import com.example.ecolink.wake.WakeAlert
 import com.example.ecolink.wake.WakeRadio
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -45,6 +48,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -65,6 +69,7 @@ class LinkManager @Inject constructor(
     private val alert: WakeAlert,
     private val ownStatus: OwnStatus,
     private val background: Background,
+    private val choices: Choices,
     private val features: Provider<Set<@JvmSuppressWildcards Feature>>,
 ) {
     private val scope = backgroundScope(Dispatchers.IO, "LinkManager")
@@ -78,7 +83,7 @@ class LinkManager @Inject constructor(
     @Volatile
     private var node: Node? = null
 
-    private val _state = MutableStateFlow(LinkState())
+    private val _state = MutableStateFlow(LinkState(off = choices.values.value.off))
     val state: StateFlow<LinkState> = _state.asStateFlow()
 
     private val _paired = MutableSharedFlow<PeerRecord>(extraBufferCapacity = 4)
@@ -159,6 +164,18 @@ class LinkManager @Inject constructor(
         // One consumer keeps events in order and off the core's own threads.
         scope.launch { for (event in events) handle(event) }
         scope.launch { watch() }
+        scope.launch {
+            choices.values.map { it.off }.distinctUntilChanged().collect { off ->
+                val before = _state.getAndUpdate { it.withOff(off) }
+                // At once, so that other devices no longer show it.
+                if (node != null) refreshAbilities()
+                val turnedOff = Part.entries.filter { it.isOn(before.off) && !it.isOn(off) }.toSet()
+                val turnedOn = Part.entries.filter { !it.isOn(before.off) && it.isOn(off) }
+                if (turnedOff.isNotEmpty()) everyFeature { it.onTurnedOff(turnedOff) }
+                tellFeatures(before, _state.value)
+                if (turnedOn.isNotEmpty()) connectedDevices().forEach { id -> everyFeature { it.onConnected(id) } }
+            }
+        }
         scope.launch { background.watch(onThawed = { node?.networkChanged() }) }
         scope.launch {
             state.map { it.isSearching }.distinctUntilChanged().collect { searching ->
@@ -183,13 +200,7 @@ class LinkManager @Inject constructor(
             chooseNetwork()
             if (++round % CHECK_ROUNDS != 0) continue
             ownStatus.refresh()
-            for (feature in features.get()) {
-                try {
-                    feature.onCheck()
-                } catch (e: Exception) {
-                    Log.e(TAG, "${feature.javaClass.simpleName} could not be checked", e)
-                }
-            }
+            everyFeature { it.onCheck() }
         }
     }
 
@@ -222,7 +233,7 @@ class LinkManager @Inject constructor(
                 // stopped node are harmless. The garbage collector frees it.
                 stopping.stop()
                 _state.update { state ->
-                    LinkState(devices = state.devices.map { LinkedDevice(it.peer) }).withPaused(state.paused)
+                    LinkState(devices = state.devices.map { LinkedDevice(it.peer) }, off = state.off).withPaused(state.paused)
                 }
             }
         }
@@ -291,7 +302,9 @@ class LinkManager @Inject constructor(
             receiveFolder = receiveFolder.path,
         )
         // Set before starting, because the first events can arrive immediately.
-        _state.value = LinkState(LinkStatus.Running, saved.peers.map { LinkedDevice(it) }).withPaused(store.paused)
+        _state.value = LinkState(
+            LinkStatus.Running, saved.peers.map { LinkedDevice(it) }, off = choices.values.value.off,
+        ).withPaused(store.paused)
         val listener = object : NodeListener {
             override fun onEvent(event: NodeEvent) {
                 events.trySend(event)
@@ -328,8 +341,9 @@ class LinkManager @Inject constructor(
             is NodeEvent.SessionDown -> heard -= event.deviceId
             else -> Unit
         }
-        val before = _state.value.devices.map { it.peer }
-        _state.update { it.after(event) }
+        if (isTurnedOff(event)) return
+        val old = _state.getAndUpdate { it.after(event) }
+        val before = old.devices.map { it.peer }
         if (event is NodeEvent.Paired || event is NodeEvent.PeerRemoved) store.paused = _state.value.paused
         val after = _state.value.devices.map { it.peer }
         if (after != before) {
@@ -349,9 +363,15 @@ class LinkManager @Inject constructor(
             }
             else -> Unit
         }
+        everyFeature { it.onEvent(event) }
+        if (event is NodeEvent.SessionUp) everyFeature { it.onConnected(event.deviceId) }
+        if (event is NodeEvent.SessionUp || event is NodeEvent.Status) tellFeatures(old, _state.value)
+    }
+
+    private inline fun everyFeature(action: (Feature) -> Unit) {
         for (feature in features.get()) {
             try {
-                feature.onEvent(event)
+                action(feature)
             } catch (e: Exception) {
                 // One broken feature must not stop the others.
                 Log.e(TAG, "${feature.javaClass.simpleName} failed", e)
@@ -359,9 +379,37 @@ class LinkManager @Inject constructor(
         }
     }
 
-    /** Sends a message if the device is connected. Never starts the link. */
+    /** What connected devices can do together with this one has changed. */
+    private fun tellFeatures(before: LinkState, after: LinkState) {
+        after.lostSince(before).forEach { (id, gone) -> everyFeature { it.onGone(id, gone) } }
+        after.gainedSince(before).keys.forEach { id -> everyFeature { it.onConnected(id) } }
+    }
+
+    fun isOn(part: Part): Boolean = part.isOn(choices.values.value.off)
+
+    /** An older version, or a device that does not know yet, may still use what is turned off here. */
+    private fun isTurnedOff(event: NodeEvent): Boolean = when (event) {
+        is NodeEvent.Message -> event.message.partsHere.let { parts -> parts.isNotEmpty() && parts.none(::isOn) }
+        is NodeEvent.StreamStarted -> !isOn(event.kind.part).also { on ->
+            if (!on) node?.takeStream(event.streamId)?.stop()
+        }
+        is NodeEvent.StreamControl -> !isOn(event.kind.part).also { on ->
+            if (!on && event.action is StreamAction.Request) refuse(event.deviceId, event.kind)
+        }
+        else -> false
+    }
+
+    private fun refuse(deviceId: String, kind: StreamKind) {
+        try {
+            node?.controlStream(deviceId, kind, StreamAction.Stop("declined"))
+        } catch (e: CoreException) {
+            Log.i(TAG, "The other device is gone: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** Sends a message if the device is connected and the user has not turned it off. Never starts the link. */
     fun send(deviceId: String, message: FeatureMessage): Boolean = try {
-        val running = node
+        val running = node.takeIf { message.parts.isEmpty() || message.parts.any(::isOn) }
         running?.send(deviceId, message)
         running != null
     } catch (_: CoreException) {
@@ -378,7 +426,7 @@ class LinkManager @Inject constructor(
         state.value.devices.filter { it.isConnected }.map { it.peer.deviceId }
 
     /** What this device can do now. */
-    fun abilities() = features.get().flatMap { it.abilities }.distinct().sorted()
+    fun abilities() = usable(features.get().flatMap { it.abilities }, choices.values.value.off).sorted()
 
     /** Tells other devices what this one can do now, after the user allowed or forbade something. */
     fun refreshAbilities() = ownStatus.refresh()

@@ -26,6 +26,7 @@ import com.example.ecolink.ui.messages.MessagesScreen
 import com.example.ecolink.ui.pairing.ScanScreen
 import com.example.ecolink.ui.pairing.ShowCodeScreen
 import com.example.ecolink.ui.remote.RemoteScreen
+import com.example.ecolink.ui.settings.PartsScreen
 import com.example.ecolink.ui.settings.SettingsScreen
 import com.example.ecolink.ui.transfers.TransfersScreen
 
@@ -38,6 +39,7 @@ private const val APPS = "apps/"
 private const val REMOTE = "remote/"
 private const val SCAN = "scan"
 private const val SHOW = "show"
+private const val PARTS = "parts"
 private const val PAGE_MS = 220
 
 /** Pages that are not about one device. */
@@ -118,7 +120,10 @@ fun EcolinkNavigation(openPage: OpenPage?, onOpened: () -> Unit) {
         composable(Page.Transfers.name) { TransfersScreen(onClose = toDevices) }
         composable(Page.Clipboard.name) { ClipboardScreen(onClose = toDevices) }
         composable(Page.Activity.name) { ActivityScreen(onClose = toDevices) }
-        composable(Page.Settings.name) { SettingsScreen(onClose = toDevices) }
+        composable(Page.Settings.name) {
+            SettingsScreen(onClose = toDevices, onParts = { navigation.navigate(PARTS) { launchSingleTop = true } })
+        }
+        composable(PARTS) { PartsScreen(onClose = back) }
     }
 }
 

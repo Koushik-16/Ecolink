@@ -89,11 +89,12 @@ class FolderSync @Inject constructor(
 
     override fun onEvent(event: NodeEvent) {
         when (event) {
-            is NodeEvent.SessionUp -> syncNow(event.deviceId)
             is NodeEvent.PeerRemoved -> change { all -> all.filterNot { it.deviceId == event.deviceId } }
             else -> Unit
         }
     }
+
+    override fun onConnected(deviceId: String) = syncNow(deviceId)
 
     fun syncNow(deviceId: String) {
         if (folders.value.any { it.deviceId == deviceId }) wanted.trySend(deviceId)
@@ -121,7 +122,7 @@ class FolderSync @Inject constructor(
         deviceId == other.deviceId && folderId == other.folderId
 
     private fun isConnected(deviceId: String) =
-        link.state.value.devices.any { it.peer.deviceId == deviceId && it.isConnected }
+        link.state.value.devices.any { it.peer.deviceId == deviceId && it.isConnected && "browse" in it.features }
 
     private suspend fun sync(folder: SyncedFolder) {
         _progress.update { it + (folder to SyncProgress(isRunning = true)) }

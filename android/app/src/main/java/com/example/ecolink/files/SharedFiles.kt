@@ -31,6 +31,8 @@ import com.example.ecolink.core.FileSource
 import com.example.ecolink.core.FolderPage
 import com.example.ecolink.core.Node
 import com.example.ecolink.link.Feature
+import com.example.ecolink.link.Part
+import com.example.ecolink.link.isOn
 import com.example.ecolink.link.receiveFolder
 import com.example.ecolink.sms.MmsParts
 import com.example.ecolink.ui.setup.isGranted
@@ -85,7 +87,14 @@ class SharedFiles @Inject constructor(
 
     override fun onStart(node: Node) = node.setFileProvider(this)
 
+    /** The user may have turned it off a moment ago. Pictures of messages belong to the messages. */
+    private fun requireOn(id: String) {
+        val part = if (id.startsWith(MMS)) Part.Messages else Part.Browse
+        if (!part.isOn(settings.values.value.off)) throw FileProviderException.NotAllowed()
+    }
+
     override fun list(folder: String, offset: UInt, limit: UInt): FolderPage = checked {
+        requireOn(folder)
         val collection = Collection.entries.find { it.key == folder }
         when {
             folder.isEmpty() -> FolderPage(topLevel(), false)
@@ -97,6 +106,7 @@ class SharedFiles @Inject constructor(
     }
 
     override fun thumbnail(id: String, size: UInt): ByteArray = checked {
+        requireOn(id)
         val wanted = Size(size.toInt(), size.toInt())
         val bitmap = if (id.startsWith(PATH)) {
             val file = allowedFile(id)
@@ -120,6 +130,7 @@ class SharedFiles @Inject constructor(
     }
 
     override fun open(id: String): FileSource = checked {
+        requireOn(id)
         if (id.startsWith(PATH)) {
             val file = allowedFile(id)
             FileSource(FileHandle.Path(file.path), file.name, file.lastModified())
@@ -132,6 +143,7 @@ class SharedFiles @Inject constructor(
     }
 
     override fun delete(id: String): Unit = checked {
+        requireOn(id)
         if (!settings.values.value.allowDeleting) throw FileProviderException.NotAllowed()
         val deleted = when {
             id.startsWith(PATH) -> allowedFile(id).let { it.isFile && it.delete() }
@@ -142,6 +154,7 @@ class SharedFiles @Inject constructor(
     }
 
     override fun read(id: String, offset: ULong, length: UInt): ByteArray = checked {
+        requireOn(id)
         val opened = if (id.startsWith(PATH)) {
             ParcelFileDescriptor.open(allowedFile(id), ParcelFileDescriptor.MODE_READ_ONLY)
         } else {

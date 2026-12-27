@@ -37,6 +37,18 @@ interface Feature {
 
     /** Called for one event after the other in the background. Must not wait for anything. */
     fun onEvent(event: NodeEvent) {}
+
+    /**
+     * A device is connected, or it and this one can do more together than before. Time
+     * to send how things are, because it has missed what was sent earlier.
+     */
+    fun onConnected(deviceId: String) {}
+
+    /** A connected device stopped offering [gone], or the user turned it off here. */
+    fun onGone(deviceId: String, gone: Set<String>) {}
+
+    /** The user has turned [parts] off on this device. */
+    fun onTurnedOff(parts: Set<Part>) {}
 }
 
 @Module

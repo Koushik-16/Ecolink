@@ -1,5 +1,7 @@
 package com.example.ecolink.ui
 
+import androidx.compose.ui.test.performScrollTo
+import com.example.ecolink.link.Part
 import com.example.ecolink.link.withLabels
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.hasText
@@ -102,6 +104,7 @@ import com.example.ecolink.ui.devices.Quick
 import com.example.ecolink.ui.devices.quickActions
 import com.example.ecolink.ui.messages.Conversation
 import com.example.ecolink.ui.messages.MessagesContent
+import com.example.ecolink.ui.settings.PartsContent
 import com.example.ecolink.ui.settings.ReceiveFolderItem
 import com.example.ecolink.ui.setup.SetupContent
 import com.example.ecolink.ui.setup.SetupStep
@@ -142,7 +145,7 @@ open class ScreensTest {
         LinkedDevice(
             PeerRecord(id, name, kind, "", ByteArray(32), ByteArray(32), emptyList(), 0, emptyList(), emptyList(), ByteArray(0)),
             address = status?.let { "192.168.1.5:47800" }, latencyMs = status?.let { 125 }, status = status,
-            features = features.toSet(),
+            offered = features.toSet(),
         )
 
     private fun status(percent: Int, charging: Boolean = false) = DeviceStatus(
@@ -318,7 +321,7 @@ open class ScreensTest {
         assertEquals(listOf(Quick.Wake, Quick.Send), quickActions(tablet))
         assertEquals(listOf(Quick.Connect), quickActions(tablet.copy(isPaused = true)))
         assertEquals(emptyList<Any>(), controlsFor(tablet.copy(isPaused = true), all))
-        val asking = phone.copy(features = setOf("calls_off"))
+        val asking = phone.copy(offered = setOf("calls_off"))
         assertEquals(listOf(Quick.Calls, Quick.Send, Quick.Ring), quickActions(asking))
     }
 
@@ -434,6 +437,18 @@ open class ScreensTest {
             down(center); moveBy(Offset(100f, 0f)); up()
         }
         assertEquals(listOf("click", "button_down", "move", "button_up"), sent)
+    }
+
+    @Test fun parts() = picture("parts") { PartsContent(setOf(Part.Files, Part.Camera), {}) { _, _ -> } }
+
+    @Test fun aSwitchTurnsAPartOff() {
+        val changes = mutableListOf<Pair<Part, Boolean>>()
+        rule.setContent { EcolinkTheme { PartsContent(setOf(Part.Files), {}) { part, on -> changes += part to on } } }
+        rule.onNodeWithText("Clipboard").performScrollTo().performClick()
+        rule.onNodeWithText("Send and receive files").performScrollTo().performClick()
+        // Cannot be turned on without files.
+        rule.onNodeWithText("Look through files").performScrollTo().performClick()
+        assertEquals(listOf(Part.Clipboard to false, Part.Files to true), changes)
     }
 
     @Test fun apps() = picture("apps") { AppsContent(apps, {}, {}) }

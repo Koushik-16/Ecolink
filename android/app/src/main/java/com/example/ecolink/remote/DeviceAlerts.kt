@@ -23,6 +23,7 @@ import com.example.ecolink.link.Feature
 import com.example.ecolink.link.Front
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.Offer
+import com.example.ecolink.link.Part
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -108,6 +109,14 @@ class DeviceAlerts @Inject constructor(
             }
             else -> Unit
         }
+    }
+
+    override fun onGone(deviceId: String, gone: Set<String>) {
+        if ("notifications" in gone) forget(deviceId)
+    }
+
+    override fun onTurnedOff(parts: Set<Part>) {
+        if (Part.Notifications in parts) synchronized(shown) { shown.map { it.first }.toSet() }.forEach(::forget)
     }
 
     fun ping(deviceId: String): Boolean = link.send(deviceId, FeatureMessage.Ping(""))

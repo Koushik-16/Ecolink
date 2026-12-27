@@ -15,6 +15,7 @@ import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.core.TransferState
 import com.example.ecolink.link.Feature
 import com.example.ecolink.link.LinkManager
+import com.example.ecolink.link.Part
 import com.example.ecolink.link.backgroundScope
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -59,10 +60,13 @@ class NewPhotos @Inject constructor(
 
     override fun onEvent(event: NodeEvent) {
         when (event) {
-            is NodeEvent.SessionUp -> if (event.deviceId == target.value) changes.tryEmit(Unit)
             is NodeEvent.PeerRemoved -> if (event.deviceId == target.value) setTarget(null)
             else -> Unit
         }
+    }
+
+    override fun onConnected(deviceId: String) {
+        if (deviceId == target.value) changes.tryEmit(Unit)
     }
 
     /** Photos taken before this call are not sent. */
@@ -88,6 +92,7 @@ class NewPhotos @Inject constructor(
 
     private suspend fun sendNew() {
         val device = target.value ?: return
+        if (!link.isOn(Part.Files)) return // Continues when the user turns it on again.
         val version = MediaStore.getVersion(context)
         if (version != preferences.getString(VERSION, null)) return setTarget(device) // Android rebuilt its index.
         val sent = preferences.getStringSet(SENT, null).orEmpty().toMutableSet()
