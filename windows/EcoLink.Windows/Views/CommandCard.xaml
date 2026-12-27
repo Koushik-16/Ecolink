@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="EcoLink.App.Views.CommandCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.App.Views"
+    IsTabStop="False">
+    <Grid Style="{StaticResource Card}"><StackPanel Spacing="8">
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Commands" />
+                <TextBlock Style="{StaticResource SecondaryText}" Text="Your devices can start them on this PC. EcoLink asks you here the first time a device tries." TextWrapping="Wrap" />
+            </StackPanel>
+            <Button Grid.Column="1" VerticalAlignment="Center" Click="OnAdd" Content="Add" />
+        </Grid>
+        <ItemsControl x:Name="List">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="core:PcCommand">
+                    <Grid Padding="0,4" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind Name}" />
+                            <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind local:CommandCard.Describe(Detail, Confirm)}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" AutomationProperties.Name="{x:Bind local:CommandCard.Label('Change', Name)}" Click="OnEdit" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Change"><FontIcon FontSize="16" Glyph="&#xE70F;" /></Button>
+                        <Button Grid.Column="2" AutomationProperties.Name="{x:Bind local:CommandCard.Label('Remove', Name)}" Click="OnRemove" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Remove"><FontIcon FontSize="16" Glyph="&#xE74D;" /></Button>
+                    </Grid>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel></Grid>
+</UserControl>

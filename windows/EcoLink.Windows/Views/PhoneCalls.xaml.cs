@@ -1,0 +1,146 @@
+using System.ComponentModel;
+using EcoLink.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace EcoLink.App.Views;
+
+/// <summary>The current calls of one phone. Several phones can have calls at the same time.</summary>
+public sealed partial class PhoneCalls : UserControl
+{
+    private readonly bool _named;
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    /// <param name="named">Whether to say which phone it is.</param>
+    public PhoneCalls(Device phone, bool named)
+    {
+        Phone = phone;
+        _named = named;
+        InitializeComponent();
+        PhoneName.Text = $"On {phone.Name}";
+        Loaded += (_, _) =>
+        {
+            Phone.PropertyChanged += OnChanged;
+            _clock.Tick += OnClock;
+            Update();
+        };
+        Unloaded += (_, _) =>
+        {
+            Phone.PropertyChanged -= OnChanged;
+            _clock.Tick -= OnClock;
+            _clock.Stop();
+        };
+    }
+
+    public Device Phone { get; }
+
+    private void OnChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(Device.Calls)) Update();
+    }
+
+    private void Update()
+    {
+        var calls = Phone.Calls;
+        var any = calls is { Calls.Length: > 0 };
+        Visibility = DevicesPage.If(any);
+        PhoneName.Visibility = DevicesPage.If(_named);
+        Current.ItemsSource = calls?.Calls.Select(c => new CallCard(c, Phone.CanText || calls.FullControl && Phone.HasDialerActions, Phone.HasDialerActions)).ToList();
+        if (any) _clock.Start();
+        else _clock.Stop();
+        Controls.Visibility = DevicesPage.If(calls is { FullControl: true } && Phone.IsInCall);
+        Mute.IsChecked = calls?.Muted == true;
+        ShowRoutes(calls);
+    }
+
+    /// <summary>A call can move to everything the phone can use for its sound.</summary>
+    private void ShowRoutes(CallsInfo? calls)
+    {
+        var routes = calls?.Routes ?? [];
+        TransferMenu.Items.Clear();
+        foreach (var route in routes)
+        {
+            var item = new RadioMenuFlyoutItem { Text = route.Kind == "earpiece" ? Phone.Name : route.Name, IsChecked = route.Active, GroupName = "route" };
+            item.Click += (_, _) => App.Hub.Call(Phone, "route", value: route.Id);
+            TransferMenu.Items.Add(item);
+        }
+        Transfer.Visibility = DevicesPage.If(routes.Length > 0);
+        CallNote.Text = calls is { FullControl: false }
+            ? $"To transfer, hold or mute calls from here, make EcoLink the phone app in its settings on {Phone.Name}."
+            : "A call can be transferred to headphones and other Bluetooth devices that are connected to the phone.";
+        CallNote.Visibility = DevicesPage.If(calls is { Calls.Length: > 0 });
+    }
+
+    private void OnClock(object? sender, object e)
+    {
+        foreach (var card in (Current.ItemsSource as List<CallCard>) ?? []) card.Tick();
+    }
+
+    // ---- Declining with a message ------------------------------------------
+
+    private void OnReplyLoaded(object sender, RoutedEventArgs e)
+    {
+        var button = (DropDownButton)sender;
+        var call = ((CallCard)button.Tag).Call;
+        var menu = new MenuFlyout();
+        void Add(string text, Action action)
+        {
+            var item = new MenuFlyoutItem { Text = text };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        foreach (var reply in App.Hub.CallBook.Replies) Add(reply, () => Decline(call, reply));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("Write a message…", () =>
+        {
+            App.Hub.Call(Phone, "reject", call.Id);
+            App.Window.WriteTo(Phone, new PhoneNumber(call.Name, call.Number));
+        });
+        Add("Change these messages…", ChangeReplies);
+        button.Flyout = menu;
+    }
+
+    private async void Decline(CallInfo call, string text)
+    {
+        if (await App.Hub.CallBook.DeclineAsync(Phone, call, text) is not { } problem || XamlRoot is null) return;
+        await new ContentDialog { XamlRoot = XamlRoot, Title = "The message was not sent", Content = problem, CloseButtonText = "Close" }.ShowAsync();
+    }
+
+    private async void ChangeReplies()
+    {
+        var text = new TextBox { AcceptsReturn = true, Header = "One message in each line", MinHeight = 160, Width = 400, TextWrapping = TextWrapping.Wrap, Text = string.Join('\r', App.Hub.CallBook.Replies) };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Title = "Messages for declined calls", Content = text,
+            PrimaryButtonText = "Save", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) App.Hub.CallBook.Replies = text.Text.Split('\r', '\n');
+    }
+
+    private void Call(string action, object sender) =>
+        App.Hub.Call(Phone, action, ((CallCard)((FrameworkElement)sender).Tag).Call.Id);
+
+    private static string StateOf(object sender) => ((CallCard)((FrameworkElement)sender).Tag).Call.State;
+
+    private void OnSilence(object sender, RoutedEventArgs e) => Call("silence", sender);
+
+    /// <summary>One person of a conference can be taken out of it.</summary>
+    private void OnMembersLoaded(object sender, RoutedEventArgs e)
+    {
+        var button = (DropDownButton)sender;
+        var menu = new MenuFlyout();
+        foreach (var member in ((CallCard)button.Tag).Call.Members)
+        {
+            var item = new MenuFlyoutItem { Text = $"Talk to {(member.Name.Length > 0 ? member.Name : member.Number)} alone" };
+            item.Click += (_, _) => App.Hub.Call(Phone, "split", member.Id);
+            menu.Items.Add(item);
+        }
+        button.Flyout = menu;
+    }
+
+    private void OnAnswer(object sender, RoutedEventArgs e) => Call("answer", sender);
+    private void OnMerge(object sender, RoutedEventArgs e) => Call("merge", sender);
+    private void OnHangUp(object sender, RoutedEventArgs e) => Call(StateOf(sender) == "ringing" ? "reject" : "hang_up", sender);
+    private void OnHold(object sender, RoutedEventArgs e) => Call(StateOf(sender) == "holding" ? "resume" : "hold", sender);
+    private void OnMute(object sender, RoutedEventArgs e) => App.Hub.Call(Phone, Mute.IsChecked == true ? "mute" : "unmute");
+}

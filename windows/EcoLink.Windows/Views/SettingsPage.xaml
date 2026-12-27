@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="EcoLink.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:EcoLink.App.Views">
+    <ScrollViewer>
+        <StackPanel Style="{StaticResource PageContent}">
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Settings" />
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Name of this PC" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="Shown on your other devices. Saving reconnects them." />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                    <TextBox x:Name="NameBox" Width="200" AutomationProperties.Name="Name of this PC" MaxLength="64" TextChanged="OnNameChanged" />
+                    <Button x:Name="SaveName" Click="OnSaveName" Content="Save" IsEnabled="False" />
+                </StackPanel>
+            </Grid>
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Start with Windows" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="EcoLink starts in the notification area when you sign in." />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="StartupSwitch"
+                    Grid.Column="1"
+                    MinWidth="0"
+                    AutomationProperties.Name="Start with Windows"
+                    Toggled="OnStartupToggled" />
+            </Grid>
+            <local:ReceiveFolder />
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Connect my devices to each other" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="Devices paired with this PC also connect directly, without another code. To separate two devices, remove one on the other." />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="IntroductionSwitch"
+                    Grid.Column="1"
+                    MinWidth="0"
+                    AutomationProperties.Name="Connect my devices to each other"
+                    Toggled="OnIntroductionToggled" />
+            </Grid>
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Stay connected while this PC is locked" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="The PC does not go to sleep while it is plugged in. The screen still turns off. This uses more power." />
+                </StackPanel>
+                <ToggleSwitch
+                    x:Name="ConnectedSwitch"
+                    Grid.Column="1"
+                    MinWidth="0"
+                    AutomationProperties.Name="Stay connected while this PC is locked"
+                    Toggled="OnConnectedToggled" />
+            </Grid>
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Warn when another battery is low" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="Once at 15%, for devices that are not charging." />
+                </StackPanel>
+                <ToggleSwitch x:Name="BatterySwitch" Grid.Column="1" MinWidth="0" AutomationProperties.Name="Warn when another battery is low" Toggled="OnBatteryToggled" />
+            </Grid>
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Lock this PC when a device is gone" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="About 40 seconds after it lost the connection, for example because you took it with you." />
+                </StackPanel>
+                <ComboBox x:Name="AwayDevice" Grid.Column="1" MinWidth="160" VerticalAlignment="Center" AutomationProperties.Name="Lock this PC when a device is gone" SelectionChanged="OnAwayDevice" />
+            </Grid>
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Show notifications of this PC on my devices" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="New ones appear there too, with their text. Dismissing one there removes it here." />
+                </StackPanel>
+                <ToggleSwitch x:Name="NotificationSwitch" Grid.Column="1" MinWidth="0" AutomationProperties.Name="Show notifications of this PC on my devices" Toggled="OnNotificationsToggled" />
+            </Grid>
+            <Grid x:Name="SendToCard" Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Show EcoLink under “Send to” in Windows Explorer" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="Right-click files, then Show more options, Send to." TextWrapping="Wrap" />
+                </StackPanel>
+                <ToggleSwitch x:Name="SendToSwitch" Grid.Column="2" MinWidth="0" AutomationProperties.Name="Show EcoLink under Send to in Windows Explorer" Toggled="OnSendToToggled" />
+            </Grid>
+            <local:CommandCard />
+            <TextBlock x:Name="About" IsTextSelectionEnabled="True" Style="{StaticResource SecondaryText}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="EcoLink.App.Views.PersonDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:EcoLink.App.Views"
+    CloseButtonText="Close"
+    Style="{ThemeResource DefaultContentDialogStyle}">
+    <ScrollViewer Width="440">
+        <StackPanel Spacing="16">
+            <TextBlock x:Name="NumberText" IsTextSelectionEnabled="True" Style="{StaticResource SecondaryText}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="CallButton" Click="OnCall" Content="Call" Style="{StaticResource AccentButtonStyle}" />
+                <Button x:Name="WriteButton" Click="OnWrite" Content="Message" />
+                <Button x:Name="CopyButton" Click="OnCopy" Content="Copy number" />
+                <DropDownButton x:Name="RemindButton" Content="Remind me">
+                    <DropDownButton.Flyout><MenuFlyout x:Name="RemindMenu" /></DropDownButton.Flyout>
+                </DropDownButton>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="BlockButton" Click="OnBlock" />
+                <Button x:Name="DeleteButton" Content="Delete these calls">
+                    <Button.Flyout>
+                        <Flyout x:Name="DeleteFlyout">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="All calls with this number are deleted on the phone." />
+                                <Button Click="OnDelete" Content="Delete" />
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+            <TextBlock x:Name="ReminderText" Style="{StaticResource SecondaryText}" Visibility="Collapsed" />
+            <StackPanel x:Name="Own" Spacing="12">
+                <ToggleSwitch x:Name="Favorite" Header="Favorite" />
+                <ComboBox x:Name="KeyBox" MinWidth="200" Header="Speed dial: right-click or hold this key to call" />
+                <TextBox x:Name="Note" AcceptsReturn="True" Header="Note, only on this PC" MaxLength="2000" MinHeight="72" TextWrapping="Wrap" />
+            </StackPanel>
+            <TextBlock x:Name="Summary" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <ItemsRepeater x:Name="History">
+                <ItemsRepeater.Layout><StackLayout Spacing="8" /></ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="local:RecentCard">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon FontSize="14" Glyph="{x:Bind Glyph}" />
+                            <TextBlock Grid.Column="1" Text="{x:Bind Detail}" />
+                            <TextBlock Grid.Column="2" Style="{StaticResource SecondaryText}" Text="{x:Bind Duration}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

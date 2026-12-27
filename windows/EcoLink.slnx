@@ -1,0 +1,16 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/EcoLink/">
+    <Project Path="EcoLink.Core.Interop/EcoLink.Core.Interop.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="EcoLink.Windows/EcoLink.Windows.csproj" DefaultStartup="true">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="EcoLink.Tests/EcoLink.Tests.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+</Solution>

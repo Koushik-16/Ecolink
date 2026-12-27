@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="EcoLink.App.Views.MessagesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.App.Views">
+    <Grid Padding="36,28,36,24" ColumnSpacing="16" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="300" />
+            <ColumnDefinition />
+        </Grid.ColumnDefinitions>
+        <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Messages" />
+        <Button x:Name="NewButton" AutomationProperties.Name="New message" Grid.Column="1" HorizontalAlignment="Right" Click="OnNew" Style="{StaticResource AccentButtonStyle}">
+            <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE710;" /><TextBlock Text="New message" /></StackPanel>
+        </Button>
+        <InfoBar x:Name="Hint" Grid.Row="1" Grid.ColumnSpan="2" IsClosable="False" />
+
+        <Grid Grid.Row="2" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition />
+            </Grid.RowDefinitions>
+            <AutoSuggestBox x:Name="Search" PlaceholderText="Search conversations" QueryIcon="Find" TextChanged="OnSearch" />
+            <ListView x:Name="List" Grid.Row="1" SelectionChanged="OnSelected">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="core:Conversation">
+                        <Grid Padding="0,10" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Title, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind local:MessagesPage.PhoneOf(Device)}" Visibility="{x:Bind local:MessagesPage.HasSeveralPhones()}" />
+                                <TextBlock MaxLines="1" Style="{StaticResource SecondaryText}" Text="{x:Bind LastText, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Time, Mode=OneWay}" />
+                                <InfoBadge HorizontalAlignment="Right" Visibility="{x:Bind HasUnread, Mode=OneWay}" Value="{x:Bind Unread, Mode=OneWay}" />
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
+
+        <Grid Grid.Row="2" Grid.Column="1" Style="{StaticResource Card}" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid x:Name="ChatHeader" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock x:Name="ChatTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="ChatDetail" Style="{StaticResource SecondaryText}" />
+                </StackPanel>
+                <Button x:Name="CallButton" Grid.Column="1" AutomationProperties.Name="Call" Click="OnCall" ToolTipService.ToolTip="Call">
+                    <FontIcon FontSize="16" Glyph="&#xE717;" />
+                </Button>
+            </Grid>
+            <Grid x:Name="NewHeader" ColumnSpacing="8" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+            <AutoSuggestBox
+                x:Name="Recipient"
+                AutomationProperties.Name="To"
+                PlaceholderText="To: name or number"
+                SuggestionChosen="OnRecipientChosen"
+                TextChanged="OnRecipientTyped"
+                UpdateTextOnSelect="False">
+                <AutoSuggestBox.ItemTemplate>
+                    <DataTemplate x:DataType="core:PhoneNumber"><TextBlock Text="{x:Bind Label}" /></DataTemplate>
+                </AutoSuggestBox.ItemTemplate>
+            </AutoSuggestBox>
+                <ComboBox x:Name="Phones" Grid.Column="1" MinWidth="140" AutomationProperties.Name="Send with" DisplayMemberPath="Name" SelectionChanged="OnPhone" ToolTipService.ToolTip="The phone that sends the message" />
+            </Grid>
+            <ScrollViewer x:Name="Scroller" Grid.Row="1">
+                <StackPanel Spacing="8">
+                    <HyperlinkButton x:Name="OlderButton" HorizontalAlignment="Center" Click="OnOlder" Content="Show older messages" Visibility="Collapsed" />
+                    <ItemsControl x:Name="Bubbles">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:Bubble">
+                                <StackPanel MaxWidth="440" Margin="0,4" HorizontalAlignment="{x:Bind Side}">
+                                    <ItemsControl ItemsSource="{x:Bind Attachments}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="local:Attachment">
+                                                <Button Margin="0,0,0,4" Padding="4" HorizontalAlignment="Stretch" AutomationProperties.Name="{x:Bind Name}" Click="OnAttachment" Tag="{x:Bind}" ToolTipService.ToolTip="Save it on this PC">
+                                                    <StackPanel>
+                                                        <Image MaxWidth="280" MaxHeight="280" Source="{x:Bind Picture, Mode=OneWay}" />
+                                                        <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Name}" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Border Padding="12,8" Background="{x:Bind Fill}" CornerRadius="8" Visibility="{x:Bind HasText}">
+                                        <TextBlock IsTextSelectionEnabled="True" Foreground="{x:Bind Ink}" Text="{x:Bind Message.Text}" TextWrapping="Wrap" />
+                                    </Border>
+                                    <TextBlock Margin="4,2" HorizontalAlignment="{x:Bind Side}" Style="{StaticResource SecondaryText}" Text="{x:Bind Detail}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+            <InfoBar x:Name="Problem" Grid.Row="2" Severity="Warning" />
+            <Grid x:Name="Composer" Grid.Row="3" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="Sim" Grid.Column="1" VerticalAlignment="Bottom" AutomationProperties.Name="SIM card" DisplayMemberPath="Name" />
+                <TextBox x:Name="Draft" MaxHeight="140" AcceptsReturn="True" AutomationProperties.Name="Message" MaxLength="1600" PlaceholderText="Message" PreviewKeyDown="OnDraftKey" TextWrapping="Wrap" />
+                <Button x:Name="SendButton" Grid.Column="2" VerticalAlignment="Bottom" Click="OnSend" Content="Send" Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
+        </Grid>
+    </Grid>
+</Page>

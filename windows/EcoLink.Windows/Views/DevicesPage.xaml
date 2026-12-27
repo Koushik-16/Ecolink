@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="EcoLink.App.Views.DevicesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.App.Views">
+    <ScrollViewer>
+        <StackPanel Style="{StaticResource PageContent}">
+            <Grid>
+                <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Devices" />
+                <Button HorizontalAlignment="Right" AutomationProperties.Name="Pair a device" Click="OnPair" Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="16" Glyph="&#xE710;" />
+                        <TextBlock Text="Pair a device" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <InfoBar
+                x:Name="FirewallBar"
+                Title="Your devices may not reach this PC"
+                IsClosable="False"
+                IsOpen="True"
+                Message="Windows Firewall does not let EcoLink receive connections on this network."
+                Severity="Warning"
+                Visibility="Collapsed">
+                <InfoBar.ActionButton>
+                    <Button x:Name="AllowButton" Click="OnAllow" Content="Allow EcoLink" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <InfoBar x:Name="CallBar" Severity="Informational" />
+
+            <ItemsRepeater ItemsSource="{x:Bind Hub.Devices}">
+                <ItemsRepeater.Layout>
+                    <StackLayout Spacing="8" />
+                </ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="core:Device">
+                        <Grid
+                            AllowDrop="True"
+                            DragOver="OnDragOver"
+                            Drop="OnDrop"
+                            Style="{StaticResource Card}"
+                            Tag="{x:Bind}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button
+                                Grid.ColumnSpan="3"
+                                Margin="-12,-8,0,-8"
+                                Padding="12,8"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                AutomationProperties.Name="{x:Bind Name, Mode=OneWay}"
+                                Click="OnOpenDevice"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Tag="{x:Bind}"
+                                ToolTipService.ToolTip="Open the control panel">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon FontSize="28" Glyph="{x:Bind local:DevicesPage.Glyph(Kind)}" />
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Description, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse
+                                                Width="8"
+                                                Height="8"
+                                                Fill="{ThemeResource SystemFillColorSuccessBrush}"
+                                                Visibility="{x:Bind IsConnected, Mode=OneWay}" />
+                                            <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind StatusText, Mode=OneWay}" />
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind DetailText, Mode=OneWay}" Visibility="{x:Bind local:DevicesPage.IfText(DetailText), Mode=OneWay}" />
+                                    </StackPanel>
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="{x:Bind local:DevicesPage.BatteryLabel(BatteryText), Mode=OneWay}"
+                                        Style="{StaticResource SecondaryText}"
+                                        Text="{x:Bind BatteryText, Mode=OneWay}" />
+                                    <FontIcon Grid.Column="3" FontSize="12" Glyph="&#xE76C;" />
+                                </Grid>
+                            </Button>
+                            <Button
+                                Grid.Column="3"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="Send a wake-up call"
+                                Click="OnWake"
+                                IsEnabled="{x:Bind CanCall, Mode=OneWay}"
+                                Style="{StaticResource SubtleButtonStyle}"
+                                Tag="{x:Bind}"
+                                ToolTipService.ToolTip="Send a wake-up call">
+                                <FontIcon FontSize="16" Glyph="&#xEA8F;" />
+                            </Button>
+                            <Button
+                                Grid.Column="4"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="More options"
+                                Style="{StaticResource SubtleButtonStyle}">
+                                <FontIcon FontSize="16" Glyph="&#xE712;" />
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyoutItem Click="OnOpenDevice" Tag="{x:Bind}" Text="Open control panel">
+                                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Click="OnConnection" Tag="{x:Bind}" Text="{x:Bind ConnectionAction, Mode=OneWay}">
+                                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE703;" /></MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Click="OnRemove" Tag="{x:Bind}" Text="Remove device">
+                                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                            <StackPanel
+                                Grid.Row="1"
+                                Grid.ColumnSpan="5"
+                                Margin="0,12,0,0"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                Visibility="{x:Bind IsConnected, Mode=OneWay}">
+                                <Button AutomationProperties.Name="Send files" Click="OnSend" Tag="{x:Bind}" Visibility="{x:Bind CanReceiveFiles, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE898;" /><TextBlock Text="Send files" /></StackPanel>
+                                </Button>
+                                <Button AutomationProperties.Name="Files" Click="OnBrowse" Tag="{x:Bind}" Visibility="{x:Bind CanBrowse, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE8B7;" /><TextBlock Text="Files" /></StackPanel>
+                                </Button>
+                                <Button AutomationProperties.Name="Mirror screen" Click="OnScreen" Tag="{x:Bind}" Visibility="{x:Bind CanMirror, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE7F4;" /><TextBlock Text="Mirror screen" /></StackPanel>
+                                </Button>
+                                <Button AutomationProperties.Name="Camera" Click="OnCamera" Tag="{x:Bind}" Visibility="{x:Bind CanShareCamera, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE714;" /><TextBlock Text="Camera" /></StackPanel>
+                                </Button>
+                                <Button AutomationProperties.Name="Call" Click="OnCalls" Tag="{x:Bind}" Visibility="{x:Bind CanCallPeople, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE717;" /><TextBlock Text="Call" /></StackPanel>
+                                </Button>
+                                <Button AutomationProperties.Name="Messages" Click="OnMessages" Tag="{x:Bind}" Visibility="{x:Bind CanText, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE8BD;" /><TextBlock Text="Messages" /></StackPanel>
+                                </Button>
+                                <TextBlock
+                                    Style="{StaticResource SecondaryText}"
+                                    Text="Open EcoLink on this device and allow what you want to use from here."
+                                    Visibility="{x:Bind HasNoControls, Mode=OneWay}" />
+                                <Button AutomationProperties.Name="Sound" Click="OnSound" Tag="{x:Bind}" Visibility="{x:Bind CanShareAudio, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE767;" /><TextBlock Text="Sound" /></StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <local:PlayerBar
+                                Grid.Row="2"
+                                Grid.ColumnSpan="5"
+                                Margin="0,12,0,0"
+                                Device="{x:Bind}"
+                                Visibility="{x:Bind HasPlayer, Mode=OneWay}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+
+            <StackPanel x:Name="Empty" Margin="0,72,0,0" HorizontalAlignment="Center" Spacing="8">
+                <FontIcon FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Glyph="&#xE8EA;" />
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" Text="No devices yet" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    HorizontalTextAlignment="Center"
+                    Style="{StaticResource SecondaryText}"
+                    Text="Pair your phone or tablet by scanning a QR code. No account is needed." />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

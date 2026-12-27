@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="EcoLink.App.Views.CallsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:EcoLink.App.Views">
+    <Grid Padding="36,28,36,24" ColumnSpacing="24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="280" />
+            <ColumnDefinition />
+        </Grid.ColumnDefinitions>
+        <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Phone" />
+        <ComboBox x:Name="Phones" Grid.Column="1" MinWidth="200" HorizontalAlignment="Right" AutomationProperties.Name="Phone" DisplayMemberPath="Name" SelectionChanged="OnPhoneChanged" />
+        <InfoBar x:Name="Hint" Grid.Row="1" Grid.ColumnSpan="2" IsClosable="False">
+            <InfoBar.ActionButton>
+                <Button x:Name="AskButton" Click="OnAsk" Content="Ask on the phone" />
+            </InfoBar.ActionButton>
+        </InfoBar>
+        <StackPanel x:Name="PhonesInCall" Grid.Row="2" Grid.ColumnSpan="2" Spacing="12" />
+
+        <ScrollViewer Grid.Row="3">
+            <StackPanel Spacing="12">
+                <Grid ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="DialText" AutomationProperties.Name="Name or number" FontSize="20" KeyDown="OnTextKey" PlaceholderText="Name or number" TextChanged="OnTyped" />
+                    <Button Grid.Column="1" VerticalAlignment="Stretch" AutomationProperties.Name="Erase" Click="OnErase" Style="{StaticResource SubtleButtonStyle}">
+                        <FontIcon FontSize="16" Glyph="&#xE750;" />
+                    </Button>
+                </Grid>
+                <ItemsRepeater x:Name="Pad">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout ItemsStretch="Fill" MaximumRowsOrColumns="3" MinColumnSpacing="8" MinItemHeight="56" MinItemWidth="80" MinRowSpacing="8" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="local:KeypadKey">
+                            <Button HorizontalAlignment="Stretch" VerticalAlignment="Stretch" AutomationProperties.Name="{x:Bind Tone}" Click="OnKey" RightTapped="OnKeyHeld" Tag="{x:Bind}">
+                                <StackPanel>
+                                    <TextBlock HorizontalAlignment="Center" FontSize="20" Text="{x:Bind Tone}" />
+                                    <TextBlock HorizontalAlignment="Center" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind Letters}" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+                <ComboBox x:Name="Sims" HorizontalAlignment="Stretch" DisplayMemberPath="Name" Header="Call with" SelectionChanged="OnSim" Visibility="Collapsed" />
+                <Button x:Name="CallNumber" Height="44" AutomationProperties.Name="Call this number" HorizontalAlignment="Stretch" Click="OnDialClick" Style="{StaticResource AccentButtonStyle}">
+                    <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE717;" /><TextBlock Text="Call" /></StackPanel>
+                </Button>
+                <TextBlock Style="{StaticResource SecondaryText}" Text="The phone makes the call: talk on it or on headphones connected to it." />
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="3" Grid.Column="1" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition />
+            </Grid.RowDefinitions>
+            <SelectorBar x:Name="Tabs" SelectionChanged="OnTab">
+                <SelectorBarItem x:Name="RecentTab" IsSelected="True" Text="Recent" />
+                <SelectorBarItem x:Name="FavoritesTab" Text="Favorites" />
+                <SelectorBarItem x:Name="ContactsTab" Text="Contacts" />
+            </SelectorBar>
+            <ComboBox x:Name="Kinds" HorizontalAlignment="Right" AutomationProperties.Name="Which calls" SelectedIndex="0" SelectionChanged="OnKind">
+                <ComboBoxItem Content="All calls" Tag="" />
+                <ComboBoxItem Content="Missed" Tag="missed" />
+                <ComboBoxItem Content="Incoming" Tag="incoming" />
+                <ComboBoxItem Content="Outgoing" Tag="outgoing" />
+                <ComboBoxItem Content="Blocked numbers" Tag="blocked numbers" />
+            </ComboBox>
+            <TeachingTip x:Name="SpeedTip" Title="This key has no number yet" IsLightDismissEnabled="True" Subtitle="Click a person in the list and choose the key there." Target="{x:Bind Pad}" />
+            <ListView x:Name="People" Grid.Row="1" IsItemClickEnabled="True" ItemClick="OnPerson" SelectionMode="None">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:PersonCard">
+                        <StackPanel>
+                        <TextBlock Margin="0,12,0,4" Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Day}" Visibility="{x:Bind HasDay}" />
+                        <Grid Padding="0,8" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Width="24" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="{x:Bind Glyph}" Visibility="{x:Bind HasGlyph}" />
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Detail}" />
+                            </StackPanel>
+                            <Button Grid.Column="2" AutomationProperties.Name="Send a message" Click="OnWritePerson" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Send a message" Visibility="{x:Bind CanWrite}">
+                                <FontIcon FontSize="16" Glyph="&#xE8BD;" />
+                            </Button>
+                            <Button Grid.Column="3" AutomationProperties.Name="Call" Click="OnCallPerson" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Call" Visibility="{x:Bind CanCall}">
+                                <FontIcon FontSize="16" Glyph="&#xE717;" />
+                            </Button>
+                        </Grid>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock x:Name="NoPeople" Grid.Row="1" Margin="12,24" Style="{StaticResource SecondaryText}" Visibility="Collapsed" />
+        </Grid>
+    </Grid>
+</Page>

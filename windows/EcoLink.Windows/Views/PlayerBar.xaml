@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="EcoLink.App.Views.PlayerBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid ColumnSpacing="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Border Width="56" Height="56" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4">
+            <Grid>
+                <FontIcon FontSize="20" Glyph="&#xE8D6;" />
+                <Image x:Name="Artwork" Stretch="UniformToFill" />
+            </Grid>
+        </Border>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+            <TextBlock x:Name="TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+            <TextBlock x:Name="ArtistText" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+            <Grid x:Name="Timeline" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="PositionText" VerticalAlignment="Center" Style="{StaticResource SecondaryText}" />
+                <Slider x:Name="Position" Grid.Column="1" AutomationProperties.Name="Position" IsThumbToolTipEnabled="False" ValueChanged="OnPosition" />
+                <TextBlock x:Name="LengthText" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource SecondaryText}" />
+            </Grid>
+        </StackPanel>
+        <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal">
+            <Button AutomationProperties.Name="Previous" Click="OnPrevious" Style="{StaticResource SubtleButtonStyle}"><FontIcon FontSize="16" Glyph="&#xE892;" /></Button>
+            <Button AutomationProperties.Name="Play or pause" Click="OnPlayPause" Style="{StaticResource SubtleButtonStyle}"><FontIcon x:Name="PlayIcon" FontSize="20" /></Button>
+            <Button AutomationProperties.Name="Next" Click="OnNext" Style="{StaticResource SubtleButtonStyle}"><FontIcon FontSize="16" Glyph="&#xE893;" /></Button>
+        </StackPanel>
+    </Grid>
+</UserControl>

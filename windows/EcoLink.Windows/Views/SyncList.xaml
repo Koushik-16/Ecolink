@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="EcoLink.App.Views.SyncList"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.App.Views">
+    <StackPanel Spacing="8">
+        <Grid>
+            <TextBlock VerticalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" Text="Synced folders" />
+            <Button HorizontalAlignment="Right" Click="OnAdd" Content="Sync a folder" />
+        </Grid>
+        <TextBlock x:Name="Empty" Style="{StaticResource SecondaryText}" Text="New and changed files in a synced folder are copied by themselves whenever the device is connected. Nothing is ever deleted." />
+        <ItemsRepeater x:Name="List">
+            <ItemsRepeater.Layout><StackLayout Spacing="8" /></ItemsRepeater.Layout>
+            <ItemsRepeater.ItemTemplate>
+                <DataTemplate x:DataType="core:SyncedFolder">
+                    <Grid Style="{StaticResource Card}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid Width="24">
+                            <FontIcon FontSize="22" Glyph="&#xE895;" Visibility="{x:Bind local:SyncList.Not(IsRunning), Mode=OneWay}" />
+                            <ProgressRing Width="22" Height="22" IsActive="{x:Bind IsRunning, Mode=OneWay}" />
+                        </Grid>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Direction}" />
+                            <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind LocalPath}" />
+                            <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Status, Mode=OneWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal">
+                            <Button AutomationProperties.Name="Check now" Click="OnCheck" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Check now">
+                                <FontIcon FontSize="16" Glyph="&#xE72C;" />
+                            </Button>
+                            <Button AutomationProperties.Name="Open the folder" Click="OnOpen" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Open the folder">
+                                <FontIcon FontSize="16" Glyph="&#xE838;" />
+                            </Button>
+                            <Button AutomationProperties.Name="Stop syncing" Click="OnRemove" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Stop syncing">
+                                <FontIcon FontSize="16" Glyph="&#xE711;" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ItemsRepeater.ItemTemplate>
+        </ItemsRepeater>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>EcoLink</AssemblyName>
+    <RootNamespace>EcoLink.App</RootNamespace>
+    <UseWinUI>true</UseWinUI>
+    <!-- Runs as a plain .exe: F5 works without installing a package or enabling developer mode. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <SelfContained>false</SelfContained>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- Otherwise it is searched under the name of the .exe, and a renamed EcoLink.exe would not start. -->
+    <ProjectPriFileName>resources.pri</ProjectPriFileName>
+    <ApplicationIcon>Assets\EcoLink.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <!-- scripts\release.ps1: one .exe with .NET and the Windows App SDK inside. -->
+  <PropertyGroup Condition="'$(SingleExe)' == 'true'">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..\..'))=/</PathMap>
+  </PropertyGroup>
+
+  <!-- scripts\package.ps1: a package for the Microsoft Store, which signs it and needs .NET inside. -->
+  <PropertyGroup Condition="'$(StorePackage)' == 'true'">
+    <WindowsPackageType>MSIX</WindowsPackageType>
+    <SelfContained>true</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <GenerateAppxPackageOnBuild>true</GenerateAppxPackageOnBuild>
+    <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
+    <AppxBundle>Never</AppxBundle>
+    <UapAppxPackageBuildMode>StoreUpload</UapAppxPackageBuildMode>
+    <AppxSymbolPackageEnabled>false</AppxSymbolPackageEnabled>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StorePackage)' == 'true'">
+    <Content Include="Assets\Store\*.png" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(StorePackage)' != 'true'">
+    <AppxManifest Remove="Package.appxmanifest" />
+    <None Include="Package.appxmanifest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="H.NotifyIcon.WinUI" Version="2.4.1" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <!-- Parts of the Windows App SDK that EcoLink does not use; they would add 26 MB to the package. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.ML" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Search" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Widgets" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Windows.AI.MachineLearning" Version="2.5.103" ExcludeAssets="all" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
+    <ProjectReference Include="..\EcoLink.Core.Interop\EcoLink.Core.Interop.csproj" />
+    <Content Include="Assets\EcoLink.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\EcoLink.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>EcoLink.Core</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..\..'))</RepoRoot>
+    <CoreRoot>$(RepoRoot)core\</CoreRoot>
+    <CargoProfile Condition="'$(Configuration)' == 'Release'">release</CargoProfile>
+    <CargoProfile Condition="'$(Configuration)' != 'Release'">debug</CargoProfile>
+    <CargoFlags Condition="'$(Configuration)' == 'Release'">--release</CargoFlags>
+    <RustDll>$(RepoRoot)target\$(CargoProfile)\ecolink_core.dll</RustDll>
+    <GeneratedDir>$(MSBuildThisFileDirectory)Generated\</GeneratedDir>
+    <GeneratedBindings>$(GeneratedDir)ecolink_core.cs</GeneratedBindings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.*" />
+    <InternalsVisibleTo Include="EcoLink.Tests" />
+    <Compile Remove="Generated\**" />
+    <None Include="$(RustDll)" Link="ecolink_core.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!-- Builds the Rust core and its C# bindings; cargo itself skips the work when nothing changed. -->
+  <Target Name="BuildRustCore" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true' And '$(SkipRustBuild)' != 'true'">
+    <Error Condition="!Exists('$(RepoRoot).tools\bin\uniffi-bindgen-cs.exe') Or !Exists('$(RepoRoot).tools\strawberry-perl')"
+           Text="Build tools are missing. Run windows\scripts\setup.ps1 once." />
+    <Exec Command="cargo build --locked --manifest-path core\Cargo.toml -p ecolink-core --lib --features store --target-dir target $(CargoFlags)"
+          WorkingDirectory="$(RepoRoot)" StandardErrorImportance="high" />
+  </Target>
+  <Target Name="GenerateBindings" BeforeTargets="BeforeBuild" DependsOnTargets="BuildRustCore" Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="$(RustDll)" Outputs="$(GeneratedBindings)">
+    <Exec Command="&quot;$(RepoRoot).tools\bin\uniffi-bindgen-cs.exe&quot; --library &quot;$(RustDll)&quot; --out-dir &quot;$(GeneratedDir.TrimEnd('\'))&quot; --no-format"
+          WorkingDirectory="$(CoreRoot)" />
+    <Touch Files="$(GeneratedBindings)" />
+  </Target>
+  <Target Name="IncludeBindings" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Compile Include="$(GeneratedBindings)" Condition="Exists('$(GeneratedBindings)')" />
+    </ItemGroup>
+  </Target>
+</Project>

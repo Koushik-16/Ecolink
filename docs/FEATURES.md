@@ -96,7 +96,7 @@ EcoLink is young. This is the honest state of version 0.2.0:
 | | State |
 | --- | --- |
 | Core: pairing, connecting, transfers, Bluetooth link, disconnecting, encrypted database | 65 automatic tests |
-| Post-quantum key exchange | Automatic tests, also with lost packets, and connections with OpenSSL 4.1.0 in both directions |
+| Post-quantum key exchange | Automatic tests, also with lost packets, and connections with OpenSSL 4.1.0 in both directions. PC, phone and tablet connected with each other after the update from 0.1.0, still paired |
 | Android: logic and screens | 90 automatic tests |
 | PC, vivo T2 Pro 5G (Android 15) and Samsung Galaxy Tab S9 FE (Android 17) connected together | Tried on the devices |
 | Recent calls and video previews on another device | Tried on the devices |

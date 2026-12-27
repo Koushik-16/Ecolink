@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="EcoLink.App.Views.PhoneCalls"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:EcoLink.App.Views">
+    <StackPanel Spacing="8">
+        <TextBlock x:Name="PhoneName" Style="{StaticResource BodyStrongTextBlockStyle}" Visibility="Collapsed" />
+        <ItemsRepeater x:Name="Current">
+            <ItemsRepeater.Layout><StackLayout Spacing="8" /></ItemsRepeater.Layout>
+            <ItemsRepeater.ItemTemplate>
+                <DataTemplate x:DataType="local:CallCard">
+                    <Grid Style="{StaticResource Card}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind Title}" />
+                            <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Detail, Mode=OneWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                            <Button Click="OnAnswer" Content="Answer" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Visibility="{x:Bind Ringing}" />
+                            <Button Click="OnSilence" Content="Silence" Tag="{x:Bind}" ToolTipService.ToolTip="Stop the ringing without declining" Visibility="{x:Bind CanSilence}" />
+                            <DropDownButton Content="Decline with a message" Loaded="OnReplyLoaded" Tag="{x:Bind}" Visibility="{x:Bind CanReply}" />
+                            <Button Click="OnHold" Content="{x:Bind HoldText}" Tag="{x:Bind}" Visibility="{x:Bind CanHold}" />
+                            <DropDownButton Content="Participants" Loaded="OnMembersLoaded" Tag="{x:Bind}" Visibility="{x:Bind IsConference}" />
+                            <Button Click="OnMerge" Content="Merge" Tag="{x:Bind}" Visibility="{x:Bind CanMerge}" />
+                            <Button Click="OnHangUp" Content="{x:Bind EndText}" Tag="{x:Bind}" />
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ItemsRepeater.ItemTemplate>
+        </ItemsRepeater>
+        <StackPanel x:Name="Controls" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+            <ToggleButton x:Name="Mute" Click="OnMute" Content="Mute" />
+            <DropDownButton x:Name="Transfer" Content="Transfer call">
+                <DropDownButton.Flyout><MenuFlyout x:Name="TransferMenu" /></DropDownButton.Flyout>
+            </DropDownButton>
+        </StackPanel>
+        <TextBlock x:Name="CallNote" Style="{StaticResource SecondaryText}" Visibility="Collapsed" />
+    </StackPanel>
+</UserControl>

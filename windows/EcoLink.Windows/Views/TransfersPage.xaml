@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="EcoLink.App.Views.TransfersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.App.Views">
+    <ScrollViewer>
+        <StackPanel Style="{StaticResource PageContent}">
+            <Grid>
+                <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Transfers" />
+                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="PauseButton" Click="OnPauseAll" Content="Pause all" />
+                    <Button x:Name="ResumeButton" Click="OnResumeAll" Content="Continue all" />
+                    <Button x:Name="ClearButton" Click="OnClear" Content="Clear finished" />
+                </StackPanel>
+            </Grid>
+            <local:ReceiveFolder />
+            <SelectorBar x:Name="Filter" SelectionChanged="OnFilter">
+                <SelectorBarItem IsSelected="True" Text="All" />
+                <SelectorBarItem Tag="active" Text="In progress" />
+                <SelectorBarItem Tag="sent" Text="Sent" />
+                <SelectorBarItem Tag="received" Text="Received" />
+                <SelectorBarItem Tag="failed" Text="Failed" />
+            </SelectorBar>
+            <ItemsRepeater x:Name="List">
+                <ItemsRepeater.Layout><StackLayout Spacing="8" /></ItemsRepeater.Layout>
+                <ItemsRepeater.ItemTemplate>
+                    <DataTemplate x:DataType="core:TransferItem">
+                        <Grid Style="{StaticResource Card}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <local:FilePicture Item="{x:Bind}" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}" />
+                                <TextBlock Style="{StaticResource SecondaryText}">
+                                    <Run Text="{x:Bind Direction}" /><Run Text=" · " /><Run Text="{x:Bind StatusText, Mode=OneWay}" />
+                                </TextBlock>
+                                <ProgressBar Margin="0,6,0,0" Visibility="{x:Bind IsUnfinished, Mode=OneWay}" Value="{x:Bind Percent, Mode=OneWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                <Button AutomationProperties.Name="Pause" Click="OnPause" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Pause" Visibility="{x:Bind CanPause, Mode=OneWay}">
+                                    <FontIcon FontSize="16" Glyph="&#xE769;" />
+                                </Button>
+                                <Button AutomationProperties.Name="Continue" Click="OnResume" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Continue" Visibility="{x:Bind CanResume, Mode=OneWay}">
+                                    <FontIcon FontSize="16" Glyph="&#xE768;" />
+                                </Button>
+                                <Button AutomationProperties.Name="Try again" Click="OnRetry" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Try again" Visibility="{x:Bind CanRetry, Mode=OneWay}">
+                                    <FontIcon FontSize="16" Glyph="&#xE72C;" />
+                                </Button>
+                                <Button AutomationProperties.Name="Cancel" Click="OnCancel" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Cancel" Visibility="{x:Bind IsUnfinished, Mode=OneWay}">
+                                    <FontIcon FontSize="16" Glyph="&#xE711;" />
+                                </Button>
+                                <Button AutomationProperties.Name="Open" Click="OnOpen" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Open" Visibility="{x:Bind CanOpen, Mode=OneWay}">
+                                    <FontIcon FontSize="16" Glyph="&#xE8E5;" />
+                                </Button>
+                                <Button AutomationProperties.Name="Show in folder" Click="OnShow" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Show in folder" Visibility="{x:Bind CanOpen, Mode=OneWay}">
+                                    <FontIcon FontSize="16" Glyph="&#xE838;" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsRepeater.ItemTemplate>
+            </ItemsRepeater>
+            <StackPanel x:Name="Empty" Margin="0,72,0,0" HorizontalAlignment="Center" Spacing="8">
+                <FontIcon FontSize="48" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Glyph="&#xE8CB;" />
+                <TextBlock HorizontalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" Text="No transfers yet" />
+                <TextBlock HorizontalTextAlignment="Center" Style="{StaticResource SecondaryText}" Text="Drop files on a device on the Devices page, or share them from your phone." />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

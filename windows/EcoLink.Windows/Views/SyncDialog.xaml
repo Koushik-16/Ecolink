@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="EcoLink.App.Views.SyncDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Style="{ThemeResource DefaultContentDialogStyle}"
+    Title="Sync a folder"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="False"
+    PrimaryButtonClick="OnSync"
+    PrimaryButtonText="Sync">
+    <StackPanel Width="440" Spacing="16">
+        <ComboBox x:Name="Devices" HorizontalAlignment="Stretch" DisplayMemberPath="Name" Header="Device" SelectionChanged="OnDevice" />
+        <RadioButtons x:Name="Directions" SelectedIndex="0" SelectionChanged="OnDirection">
+            <RadioButton x:Name="FromDevice" Content="Copy a folder of the device to this PC" />
+            <RadioButton x:Name="ToDevice" Content="Copy a folder of this PC to the device" />
+        </RadioButtons>
+        <ComboBox x:Name="Remote" HorizontalAlignment="Stretch" DisplayMemberPath="Name" Header="Folder on the device" SelectionChanged="OnRemote" />
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="Folder on this PC" />
+                <TextBlock x:Name="Local" Style="{StaticResource SecondaryText}" />
+            </StackPanel>
+            <Button Grid.Column="1" VerticalAlignment="Bottom" Click="OnChoose" Content="Choose" />
+        </Grid>
+        <TextBlock x:Name="Note" Style="{StaticResource SecondaryText}" />
+    </StackPanel>
+</ContentDialog>

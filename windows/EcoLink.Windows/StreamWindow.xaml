@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="EcoLink.App.StreamWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Root" Background="Black" RequestedTheme="Dark">
+        <Grid.RowDefinitions>
+            <RowDefinition />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.KeyboardAccelerators>
+            <KeyboardAccelerator Key="F11" Invoked="OnFullScreenKey" />
+        </Grid.KeyboardAccelerators>
+        <MediaPlayerElement x:Name="Picture" AreTransportControlsEnabled="False" Stretch="Uniform" />
+        <!-- Takes the pointer and the keyboard for remote control. -->
+        <ContentControl
+            x:Name="Touch"
+            HorizontalContentAlignment="Stretch"
+            VerticalContentAlignment="Stretch"
+            AutomationProperties.Name="Picture"
+            CharacterReceived="OnCharacter"
+            IsTabStop="True"
+            KeyDown="OnKey"
+            UseSystemFocusVisuals="False">
+            <Grid
+                Background="Transparent"
+                PointerMoved="OnMoved"
+                PointerPressed="OnPressed"
+                PointerReleased="OnReleased"
+                PointerWheelChanged="OnWheel" />
+        </ContentControl>
+        <StackPanel x:Name="Waiting" MaxWidth="360" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
+            <ProgressRing x:Name="Ring" IsActive="True" />
+            <TextBlock x:Name="WaitingText" HorizontalTextAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+        <CommandBar x:Name="Bar" Grid.Row="1" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+            <AppBarButton x:Name="BackButton" Click="OnBack" Icon="Back" Label="Back" />
+            <AppBarButton x:Name="HomeButton" Click="OnHome" Icon="Home" Label="Home" />
+            <AppBarButton x:Name="RecentsButton" Click="OnRecents" Label="Recent apps">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE7C4;" /></AppBarButton.Icon>
+            </AppBarButton>
+            <AppBarButton x:Name="SwitchButton" Click="OnSwitchCamera" Icon="Switch" Label="Switch camera" />
+            <AppBarToggleButton x:Name="LightButton" Click="OnLight" Label="Light">
+                <AppBarToggleButton.Icon><FontIcon Glyph="&#xE793;" /></AppBarToggleButton.Icon>
+            </AppBarToggleButton>
+            <AppBarElementContainer x:Name="ZoomBox" VerticalContentAlignment="Center">
+                <Slider Width="140" Margin="8,0" AutomationProperties.Name="Zoom" Maximum="8" Minimum="1" StepFrequency="0.1" ValueChanged="OnZoom" Value="1" />
+            </AppBarElementContainer>
+            <AppBarButton x:Name="KeysButton" Label="More keys">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE765;" /></AppBarButton.Icon>
+                <AppBarButton.Flyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Click="OnRemoteKey" Tag="notifications" Text="Show notifications" />
+                        <MenuFlyoutItem Click="OnRemoteKey" Tag="quick_settings" Text="Show quick settings" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="OnRemoteKey" Tag="volume_up" Text="Volume up" />
+                        <MenuFlyoutItem Click="OnRemoteKey" Tag="volume_down" Text="Volume down" />
+                        <MenuFlyoutItem Click="OnRemoteKey" Tag="volume_mute" Text="Mute" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Click="OnPaste" Text="Type the text from the clipboard" />
+                        <MenuFlyoutItem Click="OnRemoteKey" Tag="power_menu" Text="Power menu" />
+                        <MenuFlyoutItem Click="OnRemoteKey" Tag="lock" Text="Lock the device" />
+                    </MenuFlyout>
+                </AppBarButton.Flyout>
+            </AppBarButton>
+            <AppBarButton x:Name="SoundButton" Click="OnSound" Label="Sound">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE767;" /></AppBarButton.Icon>
+            </AppBarButton>
+            <AppBarButton x:Name="QualityButton" Icon="Setting" Label="Quality">
+                <AppBarButton.Flyout><MenuFlyout x:Name="QualityMenu" /></AppBarButton.Flyout>
+            </AppBarButton>
+            <AppBarButton Click="OnScreenshot" Icon="Camera" Label="Save picture" />
+            <AppBarToggleButton x:Name="TopButton" Click="OnTop" Icon="Pin" Label="Always on top" />
+            <AppBarButton Click="OnFullScreen" Icon="FullScreen" Label="Full screen (F11)" />
+        </CommandBar>
+    </Grid>
+</Window>

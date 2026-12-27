@@ -53,7 +53,7 @@
 - On Android other devices see photos, videos, music and folders that you have chosen, not the whole storage.
 - Copies of synchronised folders are always in `Downloads/EcoLink`.
 - Files of a device in Windows Explorer can only be read: changing or deleting them there does not change the device, and
-  new files are not sent. Files that were not opened yet have no preview.
+  Windows refuses new files in that folder. Files that were not opened yet have no preview.
 - Files are never converted. Whether a format can be opened depends on the device.
 
 ## Windows

@@ -1,0 +1,207 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+
+namespace EcoLink.Core;
+
+/// <summary>A paired device as shown in the app. Changes only on the UI thread.</summary>
+public sealed partial class Device(PeerRecord record) : ObservableObject
+{
+    public string Id { get; } = record.DeviceId;
+    public DeviceKind Kind { get; private set; } = record.Kind;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Description))]
+    public partial string Name { get; private set; } = record.Name;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Description))]
+    public partial string Model { get; private set; } = record.Model;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(BatteryText), nameof(DetailText), nameof(CanReceiveFiles),
+        nameof(CanBrowse), nameof(CanMirror), nameof(CanShareCamera), nameof(CanShareAudio), nameof(CanShareSound),
+        nameof(CanShareMicrophone), nameof(CanCallPeople), nameof(CanText), nameof(CanShowApps), nameof(HasNoControls))]
+    public partial bool IsConnected { get; private set; }
+
+    [ObservableProperty]
+    public partial uint? LatencyMs { get; internal set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(BatteryText), nameof(DetailText), nameof(NetworkText))]
+    public partial DeviceStatus? Status { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    public partial DateTimeOffset? LastSeen { get; internal set; }
+
+    /// <summary>A wake-up call to this device is under way.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(CanCall))]
+    public partial bool IsCalling { get; internal set; }
+
+    public bool CanCall => !IsCalling;
+
+    /// <summary>What the device can do for this PC, for example "browse" or "screen".</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanReceiveFiles), nameof(CanBrowse), nameof(CanMirror), nameof(CanShareCamera),
+        nameof(CanShareAudio), nameof(CanShareSound), nameof(CanShareMicrophone), nameof(CanCallPeople), nameof(CanText), nameof(CanShowApps), nameof(HasNoControls))]
+    public partial IReadOnlySet<string> Features { get; private set; } = new HashSet<string>();
+
+    public bool CanReceiveFiles => IsConnected && Features.Contains("files");
+    public bool CanBrowse => IsConnected && Features.Contains("browse");
+    public bool CanMirror => IsConnected && Features.Contains("screen");
+    public bool CanShareCamera => IsConnected && Features.Contains("camera");
+    public bool CanShareSound => IsConnected && Features.Contains("system_audio");
+    public bool CanShareMicrophone => IsConnected && Features.Contains("microphone");
+    public bool CanShareAudio => CanShareSound || CanShareMicrophone;
+    public bool CanText => IsConnected && Features.Contains("sms");
+    public bool CanCallPeople => IsConnected && Features.Contains("calls");
+    public bool CanShowApps => IsConnected && Features.Contains("apps");
+
+    /// <summary>The apps its user can start. Null until they were asked for.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<AppInfo>? Apps { get; internal set; }
+
+    public DateTime AppsAt { get; private set; }
+
+    partial void OnAppsChanged(IReadOnlyList<AppInfo>? value) => AppsAt = DateTime.UtcNow;
+
+    /// <summary>For example an old version, or one without any permissions.</summary>
+    public bool HasNoControls => IsConnected
+        && !(CanReceiveFiles || CanBrowse || CanMirror || CanShareCamera || CanShareAudio || CanCallPeople || CanText || CanShowApps);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PlayingText), nameof(IsPlaying), nameof(HasPlayer))]
+    public partial NowPlayingInfo? NowPlaying { get; internal set; }
+
+    private long _playingSince;
+
+    partial void OnNowPlayingChanged(NowPlayingInfo? value) => _playingSince = Environment.TickCount64;
+
+    /// <summary>Where the player is now. The device reports it only when something changes.</summary>
+    public long PlayerPositionMs => NowPlaying is not { } player ? 0
+        : Math.Clamp(player.PositionMs + (player.Playing ? Environment.TickCount64 - _playingSince : 0),
+            0, player.DurationMs > 0 ? player.DurationMs : long.MaxValue);
+
+    public bool HasPlayer => NowPlaying is { AppName.Length: > 0 };
+    public bool IsPlaying => NowPlaying is { Playing: true };
+    public string PlayingText => NowPlaying switch
+    {
+        { Artist.Length: > 0, Title.Length: > 0 } p => $"{p.Title} · {p.Artist}",
+        { Title.Length: > 0 } p => p.Title,
+        { } p => p.AppName,
+        _ => "",
+    };
+
+    /// <summary>The SIM cards that can send texts, if there are several.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<SimInfo> TextSims { get; internal set; } = [];
+
+    [ObservableProperty]
+    public partial CallsInfo? Calls { get; internal set; }
+
+    [ObservableProperty]
+    public partial PhoneBookInfo? PhoneBook { get; internal set; }
+
+    public string Description => Model.Length == 0 || Model == Name ? Name : $"{Name} ({Model})";
+
+    public string StatusText => IsCalling ? "Calling…" : IsPaused ? "Disconnected by you" : (IsConnected, LastSeen) switch
+    {
+        (true, _) => IsOnBluetooth ? "Connected over Bluetooth" : "Connected",
+        (_, { } seen) => $"Offline · last seen {FormatTime(seen.LocalDateTime)}",
+        _ => "Offline",
+    };
+
+    public string BatteryText => IsConnected && Status?.BatteryPercent is { } percent
+        ? $"{percent}%{(Status.Charging ? " · charging" : "")}"
+        : "";
+
+    public bool CanSetSound => IsConnected && Features.Contains("sound_settings");
+    public bool CanSetDoNotDisturb => IsConnected && Features.Contains("do_not_disturb");
+    public bool CanOpenLinks => IsConnected && Features.Contains("links");
+    public bool CanTakePhotos => IsConnected && Features.Contains("capture");
+    public bool CanBePinged => IsConnected && Features.Contains("ping");
+    /// <summary>A phone whose user has not allowed calls yet, but can be asked.</summary>
+    public bool CanBeAskedForCalls => IsConnected && Features.Contains("calls_off");
+
+    /// <summary>
+    /// Whether EcoLink on the phone knows the newer actions, such as declining with a message. Older versions do not
+    /// give their entries an id.
+    /// </summary>
+    public bool HasDialerActions => PhoneBook is { } book && (book.RecentCalls.Any(c => c.Id.Length > 0) || book.Contacts.Any(c => c.Id.Length > 0));
+
+    /// <summary>In a call, and not only ringing.</summary>
+    public bool IsInCall => Calls?.Calls.Any(c => c.State != "ringing") == true;
+
+    /// <summary>The user disconnected it. It stays paired, but does not connect until the user wants it again.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(ConnectionAction))]
+    public partial bool IsPaused { get; internal set; }
+
+    public string ConnectionAction => IsPaused ? "Connect" : "Disconnect";
+
+    /// <summary>Connected without a common network. Live pictures and sound need Wi-Fi.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    public partial bool IsOnBluetooth { get; internal set; }
+
+    public string NetworkText => (IsConnected, Status?.Network) switch
+    {
+        (true, "wifi") => $"Wi-Fi{Signal(Status.WifiSignal)}",
+        (true, "mobile") => $"Mobile data{Signal(Status.MobileSignal)}",
+        _ => "",
+    };
+
+    private static string Signal(uint? bars) => bars switch
+    {
+        null => "",
+        0 => " (no signal)",
+        1 => " (weak)",
+        2 => " (fair)",
+        _ => " (good)",
+    };
+
+    /// <summary>Free storage and headphones.</summary>
+    public string DetailText
+    {
+        get
+        {
+            if (!IsConnected || Status is not { } status) return "";
+            var parts = new List<string>();
+            if (status.StorageTotal > 0) parts.Add($"{Format.Size(status.StorageFree)} free of {Format.Size(status.StorageTotal)}");
+            if (status.Headphones.Length > 0) parts.Add(status.Headphones);
+            return string.Join(" · ", parts);
+        }
+    }
+
+    internal void Update(PeerRecord peer)
+    {
+        Kind = peer.Kind;
+        Name = peer.Name;
+        Model = peer.Model;
+    }
+
+    internal void SetConnected(IEnumerable<string> features)
+    {
+        Features = features.ToHashSet();
+        IsConnected = true;
+    }
+
+    internal void SetStatus(DeviceStatus status)
+    {
+        Status = status;
+        // Changes while connected, when the user allows something on the device.
+        if (status.Features.Length > 0 && !Features.SetEquals(status.Features)) Features = status.Features.ToHashSet();
+    }
+
+    internal void SetOffline()
+    {
+        LatencyMs = null;
+        Status = null;
+        NowPlaying = null;
+        Calls = null;
+        IsConnected = false;
+    }
+
+    private static string FormatTime(DateTime time) =>
+        time.Date == DateTime.Today ? $"today at {time:t}" : $"{time:d MMM} at {time:t}";
+}
