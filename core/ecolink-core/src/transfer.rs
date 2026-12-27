@@ -437,7 +437,7 @@ pub(crate) async fn receive_file(
         let _ = wire::send_frame(&mut send, &refuse("this device does not accept files")).await;
         return;
     };
-    if lock(&inner.transfers.refused).remove(&offer.transfer_id) {
+    if lock(&inner.transfers.refused).remove(&offer.transfer_id) || !inner.accepts_files() {
         let _ = wire::send_frame(&mut send, &refuse(REFUSED)).await;
         let _ = send.finish();
         let _ = send.stopped().await;

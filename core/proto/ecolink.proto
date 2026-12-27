@@ -46,6 +46,8 @@ message Hello {
   // both sides keep the one with the higher number, and of two equal ones that of
   // the device with the higher id.
   uint64 attempt = 10;
+  // Versions before 0.3 allow one PC in a group. They are not introduced to another one.
+  bool several_pcs = 11;
 }
 
 // Sent instead of Hello by a device that has just scanned a QR code.
@@ -65,7 +67,7 @@ enum PairRejection {
   PAIR_REJECTION_NO_OFFER = 1;
   PAIR_REJECTION_EXPIRED = 2;
   PAIR_REJECTION_BAD_PROOF = 3;
-  // A group of devices has at most one PC.
+  // Only from versions before 0.3: a group of devices had at most one PC.
   PAIR_REJECTION_SECOND_PC = 4;
 }
 
@@ -96,8 +98,8 @@ message Envelope {
 }
 
 // The PC tells two of its connected devices about each other, so that they are
-// paired without another QR code. Accepted only from the own PC, and never for
-// another PC. Both sides get one, in any order.
+// paired without another QR code. Accepted only from a paired PC. Both sides get
+// one, in any order.
 message Introduction {
   bytes sign_public_key = 1;
   bytes kx_public_key = 2;

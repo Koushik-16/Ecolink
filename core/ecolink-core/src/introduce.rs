@@ -1,8 +1,8 @@
-//! The PC tells its devices about each other, so that they connect directly
-//! without another QR code.
+//! A PC tells its devices about each other, so that they connect directly
+//! without another QR code. Among them may be further PCs.
 //!
 //! Only public keys and addresses are passed on. A device accepts this from its
-//! own PC only, and never a second PC.
+//! paired PCs only.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -36,11 +36,10 @@ fn address_of(peer: &PeerRecord) -> Option<Body> {
 }
 
 /// Checks an introduction from the paired device `from`.
-fn new_peer(own: DeviceKind, from: DeviceKind, other: proto::Introduction) -> Option<PeerRecord> {
+fn new_peer(from: DeviceKind, other: proto::Introduction) -> Option<PeerRecord> {
     let kind = DeviceKind::from_proto(other.kind);
     let key = <[u8; 32]>::try_from(other.sign_public_key.as_slice()).ok()?;
-    let allowed = from == DeviceKind::Pc && own != DeviceKind::Pc && kind != DeviceKind::Pc;
-    if !allowed || other.kx_public_key.len() != 32 {
+    if from != DeviceKind::Pc || other.kx_public_key.len() != 32 {
         return None;
     }
     let mut endpoints = other.endpoints;
@@ -76,15 +75,23 @@ impl Inner {
         if self.device.kind != DeviceKind::Pc || !self.introduces.load(Ordering::Relaxed) {
             return;
         }
-        let connected: Vec<String> =
-            lock(&self.sessions).keys().filter(|other| *other != id).cloned().collect();
+        let (several_pcs, connected) = {
+            let sessions = lock(&self.sessions);
+            let several_pcs = sessions.get(id).is_some_and(|s| s.several_pcs);
+            let others = sessions.iter().filter(|(other, _)| *other != id);
+            (several_pcs, others.map(|(other, s)| (other.clone(), s.several_pcs)).collect::<Vec<_>>())
+        };
         let pairs: Vec<(PeerRecord, PeerRecord, bool)> = {
             let peers = lock(&self.peers);
             let Some(new) = peers.get(id) else { return };
             connected
                 .iter()
-                .filter_map(|other| peers.get(other))
-                .map(|other| {
+                .filter_map(|(other, theirs)| Some((peers.get(other)?, *theirs)))
+                // An older version refuses a second PC, and would undo the pairing.
+                .filter(|(other, theirs)| {
+                    (new.kind != DeviceKind::Pc || *theirs) && (other.kind != DeviceKind::Pc || several_pcs)
+                })
+                .map(|(other, _)| {
                     let known = new.introduced.contains(&other.device_id)
                         && other.introduced.contains(&new.device_id);
                     (new.clone(), other.clone(), known)
@@ -105,7 +112,7 @@ impl Inner {
     /// The device `from` introduces another one.
     pub(crate) fn meet(self: &Arc<Self>, from: &str, other: proto::Introduction) {
         let Some(from_kind) = lock(&self.peers).get(from).map(|p| p.kind) else { return };
-        let Some(peer) = new_peer(self.device.kind, from_kind, other) else { return };
+        let Some(peer) = new_peer(from_kind, other) else { return };
         let id = peer.device_id.clone();
         if id == self.id {
             return;
@@ -118,9 +125,7 @@ impl Inner {
             }
         } else {
             lock(&self.introductions).insert(id.clone(), Instant::now());
-            if !self.save_paired(&peer) {
-                return;
-            }
+            self.save_paired(&peer);
             self.spawn_link(id.clone(), None);
         }
         let _ = self.send_control(from, Body::Introduced(proto::Introduced { device_id: id }));
@@ -179,15 +184,15 @@ mod tests {
     }
 
     #[test]
-    fn only_the_own_pc_may_introduce_and_never_another_pc() {
+    fn only_a_pc_may_introduce() {
         use DeviceKind::{Pc, Phone, Tablet};
-        let peer = new_peer(Phone, Pc, introduction(Tablet)).unwrap();
+        let peer = new_peer(Pc, introduction(Tablet)).unwrap();
         assert_eq!((peer.name.as_str(), peer.endpoints.len()), ("Tab", 1));
         assert_eq!(peer.device_id, device_id(&[7; 32]));
-        assert!(new_peer(Phone, Tablet, introduction(Tablet)).is_none());
-        assert!(new_peer(Phone, Pc, introduction(Pc)).is_none());
-        assert!(new_peer(Pc, Pc, introduction(Phone)).is_none());
+        assert_eq!(new_peer(Pc, introduction(Pc)).unwrap().kind, Pc);
+        assert!(new_peer(Tablet, introduction(Tablet)).is_none());
+        assert!(new_peer(Phone, introduction(Pc)).is_none());
         let short = proto::Introduction { kx_public_key: vec![1], ..introduction(Tablet) };
-        assert!(new_peer(Phone, Pc, short).is_none());
+        assert!(new_peer(Pc, short).is_none());
     }
 }

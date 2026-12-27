@@ -125,20 +125,49 @@ fn a_code_works_only_once() {
 }
 
 #[test]
-fn a_group_has_at_most_one_pc() {
-    let pc = Device::new("Desk", DeviceKind::Pc);
-    let other_pc = Device::new("Laptop", DeviceKind::Pc);
-    let phone = Device::new("Pocket", DeviceKind::Phone);
-    assert_eq!(pc.node.pair(other_pc.code()), Err(CoreError::SecondPc));
+fn a_group_can_have_several_pcs() {
+    let (pc, laptop) = (Device::new("Desk", DeviceKind::Pc), Device::new("Laptop", DeviceKind::Pc));
+    let (phone, tablet) = (Device::new("Pocket", DeviceKind::Phone), Device::new("Sofa", DeviceKind::Tablet));
+    phone.node.pair(pc.code()).unwrap();
+    tablet.node.pair(pc.code()).unwrap();
+    // One code is enough: the first PC introduces the new one to everybody.
+    laptop.node.pair(pc.code()).unwrap();
+    let all = [&pc, &laptop, &phone, &tablet];
+    for device in all {
+        let mut missing: Vec<_> = all.iter().map(|d| d.node.device_id()).collect();
+        missing.retain(|id| *id != device.node.device_id());
+        while !missing.is_empty() {
+            let up = device.wait_up();
+            missing.retain(|id| *id != up);
+        }
+    }
 
+    // Without the first PC the others stay together, and the second one introduces new devices.
+    pc.node.stop();
+    let watch = Device::new("Spare", DeviceKind::Phone);
+    watch.node.pair(laptop.code()).unwrap();
+    let mut missing = vec![laptop.node.device_id(), phone.node.device_id(), tablet.node.device_id()];
+    while !missing.is_empty() {
+        let up = watch.wait_up();
+        missing.retain(|id| *id != up);
+    }
+}
+
+#[test]
+fn a_phone_can_pair_with_each_pc_itself() {
+    let (pc, laptop) = (Device::new("Desk", DeviceKind::Pc), Device::new("Laptop", DeviceKind::Pc));
+    let phone = Device::new("Pocket", DeviceKind::Phone);
     phone.node.pair(pc.code()).unwrap();
-    // Refused whichever side scans.
-    assert_eq!(phone.node.pair(other_pc.code()), Err(CoreError::SecondPc));
-    assert_eq!(other_pc.node.pair(phone.code()), Err(CoreError::SecondPc));
-    // The same PC can pair again, and a replaced one can take its place.
-    phone.node.pair(pc.code()).unwrap();
-    phone.node.unpair(pc.node.device_id());
-    phone.node.pair(other_pc.code()).unwrap();
+    // Whichever side scans.
+    laptop.node.pair(phone.code()).unwrap();
+    let mut both = vec![phone.wait_up(), phone.wait_up()];
+    both.sort();
+    let mut wanted = vec![pc.node.device_id(), laptop.node.device_id()];
+    wanted.sort();
+    assert_eq!(both, wanted);
+    // A phone does not introduce anyone, so the PCs do not know each other.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!pc.events.try_iter().any(|e| matches!(e, NodeEvent::Paired { peer } if peer.kind == DeviceKind::Pc)));
 }
 
 #[test]

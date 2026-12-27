@@ -161,6 +161,33 @@ fn files_from_other_devices_stay_in_the_receive_folder() {
 }
 
 #[test]
+fn what_is_turned_off_is_neither_announced_nor_accepted() {
+    let (pc, phone, pc_record, phone_record) = connected();
+    let outside = tempfile::tempdir().unwrap();
+    pc.node.set_status(DeviceStatus { features: vec!["clipboard".into()], ..Default::default() });
+    phone.wait("Status", |e| {
+        matches!(e, NodeEvent::Status { status, .. } if status.features == ["clipboard"]).then_some(())
+    });
+    phone.node.send_file(pc.id(), source(outside.path(), "a.txt", b"hi")).unwrap();
+    phone.wait_transfer(TransferState::Cancelled);
+    assert!(!pc.folder.path().join("a.txt").exists());
+
+    // A device that connects later never hears of what was turned off.
+    phone.node.stop();
+    let phone = Device::start(DeviceKind::Phone, phone.keys.clone(), phone.node.listen_port(), vec![pc_record], phone.folder.clone());
+    let features = phone.wait("SessionUp", |e| match e {
+        NodeEvent::SessionUp { features, .. } => Some(features),
+        _ => None,
+    });
+    assert_eq!(features, ["clipboard"]);
+    assert_eq!(phone_record.device_id, phone.id());
+
+    pc.node.set_status(DeviceStatus { features: vec!["files".into()], ..Default::default() });
+    phone.node.send_file(pc.id(), source(outside.path(), "b.txt", b"hi")).unwrap();
+    phone.wait_transfer(TransferState::Done);
+}
+
+#[test]
 fn a_paused_transfer_continues_and_a_cancelled_one_leaves_nothing() {
     let (pc, phone, ..) = connected();
     let outside = tempfile::tempdir().unwrap();

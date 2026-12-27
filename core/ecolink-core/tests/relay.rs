@@ -142,6 +142,12 @@ fn network(kinds: &[DeviceKind], direct: &[(usize, usize)]) -> Vec<Device> {
 
 /// Paired devices, where `reaches` tells whether the first one can call the second one.
 fn network_where(kinds: &[DeviceKind], reaches: impl Fn(usize, usize) -> bool) -> Vec<Device> {
+    // Nobody listens on the discard port.
+    network_with(kinds, |from, to, port| if reaches(from, to) { port } else { 9 })
+}
+
+/// Paired devices, where `port` tells how the first one reaches the port of the second one.
+fn network_with(kinds: &[DeviceKind], port: impl Fn(usize, usize, u16) -> u16) -> Vec<Device> {
     let keys: Vec<_> = kinds.iter().map(|_| generate_identity()).collect();
     let devices: Vec<_> = kinds.iter().zip(&keys).map(|(kind, k)| Device::start(*kind, k.clone(), 0, vec![])).collect();
     let mut records = vec![vec![]; kinds.len()];
@@ -161,8 +167,7 @@ fn network_where(kinds: &[DeviceKind], reaches: impl Fn(usize, usize) -> bool) -
     drop(devices);
     let start = |index: usize| {
         let peers = records[index].iter().map(|(other, record)| {
-            // Nobody listens on the discard port.
-            let port = if reaches(index, *other) { ports[*other] } else { 9 };
+            let port = port(index, *other, ports[*other]);
             PeerRecord { endpoints: vec![format!("127.0.0.1:{port}")], ..record.clone() }
         });
         Device::start(kinds[index], keys[index].clone(), ports[index], peers.collect())
@@ -340,6 +345,63 @@ fn outgoing_sessions_have_a_port_of_their_own() {
     all[0].wait_way(&all[1], |_| true);
     let seen: std::net::SocketAddr = all[0].way(&all[1]).unwrap().parse().unwrap();
     assert_ne!(seen.port(), all[1].node.listen_port());
+}
+
+/// Passes packets on between one device and `target`, until it swallows them all.
+fn forwarder(target: u16, is_broken: Arc<AtomicBool>) -> u16 {
+    let inside = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
+    let outside = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
+    outside.connect(("127.0.0.1", target)).unwrap();
+    let port = inside.local_addr().unwrap().port();
+    let caller = Arc::new(Mutex::new(None));
+    let (from, to, last, broken) = (inside.clone(), outside.clone(), caller.clone(), is_broken.clone());
+    std::thread::spawn(move || {
+        let mut packet = [0; 65_536];
+        loop {
+            let Ok((size, address)) = from.recv_from(&mut packet) else { continue };
+            *last.lock().unwrap() = Some(address);
+            if !broken.load(Ordering::Relaxed) {
+                let _ = to.send(&packet[..size]);
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        let mut packet = [0; 65_536];
+        loop {
+            let Ok(size) = outside.recv(&mut packet) else { continue };
+            if let Some(address) = *caller.lock().unwrap()
+                && !is_broken.load(Ordering::Relaxed)
+            {
+                let _ = inside.send_to(&packet[..size], address);
+            }
+        }
+    });
+    port
+}
+
+/// A way that suddenly swallows everything is replaced long before its session times out.
+#[test]
+fn a_silent_connection_is_replaced_soon() {
+    let is_broken = Arc::new(AtomicBool::new(false));
+    let way = Mutex::new(0);
+    let all = network_with(&[Pc, Phone], |from, _, port| {
+        if from == 0 {
+            return 9;
+        }
+        *way.lock().unwrap() = forwarder(port, is_broken.clone());
+        *way.lock().unwrap()
+    });
+    let (pc, phone) = (&all[0], &all[1]);
+    let through = format!("127.0.0.1:{}", way.lock().unwrap());
+    phone.wait_way(pc, |_| true);
+    assert_eq!(phone.way(pc), Some(through.clone()));
+    is_broken.store(true, Ordering::Relaxed);
+    let start = Instant::now();
+    while phone.way(pc).is_none_or(|way| way == through) {
+        assert!(start.elapsed() < Duration::from_secs(20), "still silent");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(phone.reaches(pc, "again") && pc.reaches(phone, "and back"));
 }
 
 /// The hotspot or the firewall of a PC may let nothing in. Then the PC has to call.

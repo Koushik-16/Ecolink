@@ -225,7 +225,7 @@ impl Inner {
             session.reaches.iter().filter(is_new).map(|r| r.device_id.clone()).collect()
         };
         for id in new {
-            if !self.has_network_session(&id) {
+            if !self.has_network_session(&id) || self.is_silent(&id) {
                 self.try_again(&id);
             }
         }
@@ -272,10 +272,11 @@ impl Inner {
 
     async fn try_hubs(self: &Arc<Self>, peer: &PeerRecord) {
         let id = &peer.device_id;
-        let current = self.network_connection(id).ok().map(|c| self.radio.hub(c.remote_address()));
+        let is_silent = self.is_silent(id);
+        let current = self.network_connection(id).ok().filter(|_| !is_silent).map(|c| self.radio.hub(c.remote_address()));
         let mut hubs = self.hubs(id);
         // Bluetooth in between is only better than nothing.
-        let is_connected = self.has_session(id);
+        let is_connected = self.has_session(id) && !is_silent;
         hubs.retain(|hub| !(hub.is_slow && is_connected));
         let limit = match &current {
             // A direct session needs no help.

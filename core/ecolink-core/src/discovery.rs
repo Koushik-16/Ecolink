@@ -119,7 +119,7 @@ async fn receive_beacons(inner: Arc<Inner>, socket: Arc<UdpSocket>) {
                     inner.close_if_restarted(&id, started);
                     // Some hotspots and firewalls let broadcasts through in one direction only.
                     // The pause also ends an exchange of answers.
-                    if inner.direct_connection(&id).is_none()
+                    if !inner.is_well_connected(&id)
                         && answered.get(&id).is_none_or(|at| at.elapsed() >= BEACON_INTERVAL * 2 / 3)
                     {
                         answered.insert(id.clone(), Instant::now());

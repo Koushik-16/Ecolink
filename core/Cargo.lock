@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "ecolink-core"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "base64",
  "blake3",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "ecolink-peer"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "ecolink-core",
  "qrcode",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "uniffi",
 ]

@@ -284,7 +284,8 @@ impl Node {
         self.inner.port
     }
 
-    /// Shares the battery state with connected devices.
+    /// Shares the battery state with connected devices. Its features replace those of the
+    /// configuration. Without `files` this device also refuses incoming files.
     pub fn set_status(&self, status: DeviceStatus) {
         self.inner.status.send_if_modified(|current| {
             let changed = *current != status;
@@ -684,6 +685,8 @@ pub(crate) struct Session {
     heard: Instant,
     /// When the app at the other end started, in its own time. 0 if it did not say.
     started: u64,
+    /// It may meet further PCs; versions before 0.3 allow one.
+    pub(crate) several_pcs: bool,
     attempt: Attempt,
     /// Other devices it is directly connected with.
     pub(crate) reaches: Vec<proto::Reach>,
@@ -730,6 +733,8 @@ pub(crate) struct Established {
     features: Vec<String>,
     /// When the app at the other end started.
     started: u64,
+    /// It may meet further PCs; versions before 0.3 allow one.
+    pub(crate) several_pcs: bool,
     attempt: Attempt,
     /// Held until the session is registered.
     gate: Option<OwnedMutexGuard<()>>,
@@ -847,6 +852,22 @@ impl Inner {
     /// Without Bluetooth and without another device in between.
     pub(crate) fn direct_connection(&self, id: &str) -> Option<Connection> {
         self.connection(id).ok().filter(|c| !is_virtual(c.remote_address().ip()))
+    }
+
+    /// Nothing has come from the device for a while, although the session is still there.
+    pub(crate) fn is_silent(&self, id: &str) -> bool {
+        lock(&self.sessions).get(id).is_some_and(|s| s.heard.elapsed() > SILENCE)
+    }
+
+    /// A direct session that works. With a silent one it is time to look for another way.
+    pub(crate) fn is_well_connected(&self, id: &str) -> bool {
+        self.direct_connection(id).is_some() && !self.is_silent(id)
+    }
+
+    async fn falls_silent(&self, id: &str) {
+        while !self.is_silent(id) {
+            sleep(LATENCY_INTERVAL).await;
+        }
     }
 
     /// Looks for a missing device now instead of after the current pause.
@@ -983,6 +1004,18 @@ impl Inner {
         Attempt { number, by_higher_id: id > self.id.as_str() }
     }
 
+    /// What this device can do now. The user may have turned something off since the start.
+    fn offered(&self) -> Vec<String> {
+        let status = self.status.borrow();
+        if status.features.is_empty() { self.features.clone() } else { status.features.clone() }
+    }
+
+    /// False once the app has told that the user does not want files any more.
+    pub(crate) fn accepts_files(&self) -> bool {
+        let status = self.status.borrow();
+        status.features.is_empty() || status.features.iter().any(|f| f == "files")
+    }
+
     fn hello(&self, attempt: u64) -> proto::Hello {
         proto::Hello {
             protocol_version: PROTOCOL_VERSION,
@@ -992,9 +1025,10 @@ impl Inner {
             app_version: clean_text(&self.device.app_version),
             listen_port: self.port.into(),
             wake_macs: self.wake_macs.clone(),
-            features: self.features.clone(),
+            features: self.offered(),
             started: self.started,
             attempt,
+            several_pcs: true,
         }
     }
 
@@ -1037,7 +1071,7 @@ impl Inner {
         let key = tls::peer_key(&connection)?;
         let id = device_id(&key);
         let (mut send, mut receive) = connection.accept_bi().await.ok()?;
-        let (features, started, number);
+        let (features, started, several_pcs, number);
         let mut first = wire::receive(&mut receive).await.ok()?;
         for _ in 0..PROBES {
             if let Some(Body::Probe(_)) = first {
@@ -1055,11 +1089,13 @@ impl Inner {
                     connection.close(CLOSE_PAUSED, b"");
                     return None;
                 }
-                (features, started, number) = (hello.features, hello.started, hello.attempt);
+                (features, started, several_pcs, number) =
+                    (hello.features, hello.started, hello.several_pcs, hello.attempt);
                 wire::send(&mut send, Body::Hello(self.hello(0))).await.ok()?;
             }
             Some(Body::PairRequest(request)) => {
-                (started, number) = request.hello.as_ref().map_or((0, 0), |h| (h.started, h.attempt));
+                (started, several_pcs, number) =
+                    request.hello.as_ref().map_or((0, false, 0), |h| (h.started, h.several_pcs, h.attempt));
                 features = request.hello.as_ref().map(|h| h.features.clone()).unwrap_or_default();
                 match self.accept_pairing(&connection, key, request) {
                     Ok(_) => {
@@ -1086,7 +1122,17 @@ impl Inner {
             }
         }
         let attempt = self.attempt_of(&id, number);
-        Some(Established { device_id: id, connection, send, receive, features, started, attempt, gate: None })
+        Some(Established {
+            device_id: id,
+            connection,
+            send,
+            receive,
+            features,
+            started,
+            several_pcs,
+            attempt,
+            gate: None,
+        })
     }
 
     fn accept_pairing(
@@ -1129,27 +1175,13 @@ impl Inner {
         }
         let address = connection.remote_address().ip();
         let peer = new_peer(scanner_public, &hello, request.kx_public_key, address);
-        if !self.save_paired(&peer) {
-            self.emit(NodeEvent::CodeClosed);
-            return Err(proto::PairRejection::SecondPc);
-        }
+        self.save_paired(&peer);
         Ok(peer)
     }
 
     // ---- Pairing by scanning ---------------------------------------------
 
-    /// The PC is the centre of a group, so there is at most one. Pairing again
-    /// with the same PC is fine.
-    fn may_pair(&self, peers: &HashMap<String, PeerRecord>, id: &str, kind: DeviceKind) -> bool {
-        let other_pc = |p: &PeerRecord| p.kind == DeviceKind::Pc && p.device_id != id;
-        kind != DeviceKind::Pc
-            || (self.device.kind != DeviceKind::Pc && !peers.values().any(other_pc))
-    }
-
     async fn pair(self: Arc<Self>, offer: ScannedOffer) -> Result<PeerRecord, CoreError> {
-        if !self.may_pair(&lock(&self.peers), &device_id(&offer.sign_public), offer.kind) {
-            return Err(CoreError::SecondPc);
-        }
         let connection =
             self.connect_any(&offer.endpoints, offer.sign_public).await.ok_or(CoreError::Unreachable)?;
         let greeting = self.request_pairing(&connection, &offer);
@@ -1168,11 +1200,7 @@ impl Inner {
                 return Err(failed.map_or(CoreError::ConnectionLost, |r| r.err().unwrap()));
             }
         };
-        if !self.save_paired(&peer) {
-            // Another pairing was faster. The other device notices it on its next try.
-            connection.close(CLOSE_NOT_PAIRED, b"");
-            return Err(CoreError::SecondPc);
-        }
+        self.save_paired(&peer);
         self.spawn_link(peer.device_id.clone(), Some(session));
         Ok(peer)
     }
@@ -1227,6 +1255,7 @@ impl Inner {
             receive,
             features: hello.features,
             started: hello.started,
+            several_pcs: hello.several_pcs,
             attempt,
             gate: Some(gate),
         };
@@ -1279,12 +1308,13 @@ impl Inner {
         let mut backoff = MIN_BACKOFF;
         loop {
             // Meanwhile Bluetooth or another device may help out, but the direct way is better.
-            while self.direct_connection(&id).is_some() || self.is_paused(&id) {
+            while self.is_well_connected(&id) || self.is_paused(&id) {
                 tokio::select! {
                     changed = session_change.changed() => if changed.is_err() {
                         return;
                     },
                     () = self.look_for_faster(&id, &found) => {}
+                    () = self.falls_silent(&id), if !self.is_paused(&id) => {}
                 }
             }
             let Some(peer) = lock(&self.peers).get(&id).cloned() else { return };
@@ -1309,6 +1339,7 @@ impl Inner {
                     tokio::select! {
                         () = self.run_apart(session) => {}
                         () = self.look_for_faster(&id, &found) => {}
+                        () = self.falls_silent(&id) => {}
                     }
                     if started.elapsed() >= STABLE_SESSION {
                         backoff = MIN_BACKOFF;
@@ -1341,7 +1372,7 @@ impl Inner {
         }
     }
 
-    /// Whether a direct session with a device exists after at most `patience`.
+    /// Whether a direct session with a device works after at most `patience`.
     async fn is_called_within(
         &self,
         id: &str,
@@ -1349,7 +1380,7 @@ impl Inner {
         session_change: &mut watch::Receiver<()>,
     ) -> bool {
         let called = async {
-            while self.direct_connection(id).is_none() {
+            while !self.is_well_connected(id) {
                 if session_change.changed().await.is_err() {
                     return;
                 }
@@ -1381,9 +1412,10 @@ impl Inner {
         // is still of use.
         let gate = self.gate(&peer.device_id).lock_owned().await;
         let address = connection.remote_address().ip();
-        if (is_virtual(address) || !self.is_dialer(peer)) && self.direct_connection(&peer.device_id).is_some()
-            || is_radio(address) && self.has_network_session(&peer.device_id)
-            || is_radio(address) && is_relay(address) && self.has_session(&peer.device_id)
+        let is_silent = self.is_silent(&peer.device_id);
+        if (is_virtual(address) || !self.is_dialer(peer)) && self.is_well_connected(&peer.device_id)
+            || is_radio(address) && self.has_network_session(&peer.device_id) && !is_silent
+            || is_radio(address) && is_relay(address) && self.has_session(&peer.device_id) && !is_silent
         {
             connection.close(CLOSE_SHUTDOWN, b"");
             return Err(DialError::Failed);
@@ -1415,6 +1447,7 @@ impl Inner {
             receive,
             features: hello.features,
             started: hello.started,
+            several_pcs: hello.several_pcs,
             attempt,
             gate: Some(gate),
         })
@@ -1552,7 +1585,17 @@ impl Inner {
     }
 
     pub(crate) async fn run_session(self: &Arc<Self>, session: Established) {
-        let Established { device_id: id, connection, mut send, mut receive, mut features, started, attempt, gate } = session;
+        let Established {
+            device_id: id,
+            connection,
+            mut send,
+            mut receive,
+            mut features,
+            started,
+            several_pcs,
+            attempt,
+            gate,
+        } = session;
         let remote = connection.remote_address();
         let on_radio = is_radio(remote.ip());
         let (outbox, mut outgoing) = queue::unbounded_channel();
@@ -1578,6 +1621,7 @@ impl Inner {
             outbox,
             heard: Instant::now(),
             started,
+            several_pcs,
             attempt,
             reaches: vec![],
             rtts: VecDeque::new(),
@@ -1865,11 +1909,11 @@ impl Inner {
         let updated = {
             let mut peers = lock(&self.peers);
             let Some(peer) = peers.get_mut(id) else { return };
-            if self.direct_connection(id).is_some() {
-                self.close_if_moved(id, address);
+            if self.is_well_connected(id) {
                 self.seen_elsewhere(id, address);
                 return;
             }
+            self.close_if_moved(id, address);
             add_endpoint(peer, address).then(|| peer.clone())
         };
         if let Some(peer) = updated {
@@ -1948,19 +1992,11 @@ impl Inner {
         self.session_change.send_replace(());
     }
 
-    /// False if this would be a second PC.
-    pub(crate) fn save_paired(&self, peer: &PeerRecord) -> bool {
-        {
-            let mut peers = lock(&self.peers);
-            if !self.may_pair(&peers, &peer.device_id, peer.kind) {
-                return false;
-            }
-            peers.insert(peer.device_id.clone(), peer.clone());
-        }
+    pub(crate) fn save_paired(&self, peer: &PeerRecord) {
+        lock(&self.peers).insert(peer.device_id.clone(), peer.clone());
         // Pairing again means that the user wants the connection.
         self.resume(&peer.device_id);
         self.emit(NodeEvent::Paired { peer: peer.clone() });
-        true
     }
 
     /// Refreshes what we know about a paired device. False if it is not paired.
@@ -1974,7 +2010,7 @@ impl Inner {
             if is_shared {
                 peer.endpoints.clone_from(&before.endpoints);
             }
-            // Otherwise a paired phone could turn itself into a second PC.
+            // Otherwise a paired phone could turn itself into a PC and introduce others.
             if (peer.kind == DeviceKind::Pc) != (before.kind == DeviceKind::Pc) {
                 peer.kind = before.kind;
             }

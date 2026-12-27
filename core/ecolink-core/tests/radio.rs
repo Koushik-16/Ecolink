@@ -126,10 +126,10 @@ fn bluetooth_carries_messages_and_small_files_only() {
         assert_eq!(features, ["files", "calls"]);
     }
 
-    pc.node.set_status(DeviceStatus { features: vec!["calls".into(), "screen".into()], ..Default::default() });
+    pc.node.set_status(DeviceStatus { features: vec!["files".into(), "calls".into(), "screen".into()], ..Default::default() });
     phone.wait("filtered status", |e| match e {
         NodeEvent::Status { status, .. } if !status.features.is_empty() => {
-            assert_eq!(status.features, ["calls"]);
+            assert_eq!(status.features, ["files", "calls"]);
             Some(())
         }
         _ => None,
@@ -220,8 +220,9 @@ fn uneven_relay(
     target: Arc<OnceLock<SocketAddr>>,
     lose: Option<usize>,
 ) -> SocketAddr {
-    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
-    let address = SocketAddr::from(([127, 0, 0, 1], socket.local_addr().unwrap().port()));
+    // An address of its own: what a device learns from it does not lead to the other one.
+    let socket = UdpSocket::bind("127.0.0.3:0").unwrap();
+    let address = socket.local_addr().unwrap();
     std::thread::spawn(move || {
         let mut phone = None;
         let mut buffer = [0; 2048];
