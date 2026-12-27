@@ -1,5 +1,7 @@
 //! Devices that do not reach each other directly, and changes between ways.
 
+mod air;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -19,12 +21,18 @@ struct Forward {
     events: Mutex<Sender<NodeEvent>>,
     /// The way to each connected device, only from the events.
     ways: Arc<Mutex<HashMap<String, String>>>,
+    features: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    latencies: Arc<Mutex<HashMap<String, u32>>>,
 }
 
 impl NodeListener for Forward {
     fn on_event(&self, event: NodeEvent) {
         match &event {
-            NodeEvent::SessionUp { device_id, address, .. } => {
+            NodeEvent::Latency { device_id, rtt_ms } => {
+                self.latencies.lock().unwrap().insert(device_id.clone(), *rtt_ms);
+            }
+            NodeEvent::SessionUp { device_id, address, features } => {
+                self.features.lock().unwrap().insert(device_id.clone(), features.clone());
                 self.ways.lock().unwrap().insert(device_id.clone(), address.clone());
             }
             NodeEvent::SessionDown { device_id, .. } => {
@@ -40,6 +48,8 @@ struct Device {
     node: Arc<Node>,
     events: Receiver<NodeEvent>,
     ways: Arc<Mutex<HashMap<String, String>>>,
+    features: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    latencies: Arc<Mutex<HashMap<String, u32>>>,
     folder: TempDir,
 }
 
@@ -57,10 +67,17 @@ impl Device {
             receive_folder: Some(folder.path().join("received").to_string_lossy().into_owned()),
         };
         let ways = Arc::<Mutex<HashMap<String, String>>>::default();
-        let listener = Forward { events: Mutex::new(sender), ways: ways.clone() };
+        let features = Arc::<Mutex<HashMap<String, Vec<String>>>>::default();
+        let latencies = Arc::<Mutex<HashMap<String, u32>>>::default();
+        let listener = Forward {
+            events: Mutex::new(sender),
+            ways: ways.clone(),
+            features: features.clone(),
+            latencies: latencies.clone(),
+        };
         let node = Node::start(config, keys, peers, Arc::new(listener)).unwrap();
         assert!(port == 0 || node.listen_port() == port, "port {port} is still in use");
-        Self { node, events, ways, folder }
+        Self { node, events, ways, features, latencies, folder }
     }
 
     fn id(&self) -> String {
@@ -80,6 +97,10 @@ impl Device {
 
     fn way(&self, to: &Device) -> Option<String> {
         self.ways.lock().unwrap().get(&to.id()).cloned()
+    }
+
+    fn offers_live(&self, to: &Device) -> bool {
+        self.features.lock().unwrap()[&to.id()].contains(&"screen".into())
     }
 
     /// Waits until both agree on a way that fits.
@@ -263,6 +284,48 @@ fn a_live_stream_goes_on_when_the_way_changes() {
     while let Ok(event) = to.events.try_recv() {
         assert!(!matches!(event, NodeEvent::StreamStarted { .. }), "a second stream");
     }
+}
+
+#[test]
+fn a_device_with_bluetooth_connects_two_networks() {
+    // A phone on the hotspot of another one, which has Bluetooth to a PC elsewhere.
+    let all = network(&[Tablet, Phone, Pc, Tablet], &[(0, 1), (1, 3), (2, 3)]);
+    let (bridge, phone, pc, better) = (&all[0], &all[1], &all[2], &all[3]);
+    phone.node.set_paused(better.id(), true);
+    let _air = air::connect(&bridge.node, &pc.node);
+    bridge.wait_way(pc, |way| way == "bluetooth");
+    let through = |hub: &Device| format!("relay:{}", hub.id());
+    phone.wait_way(pc, |way| way == through(bridge));
+    // Both know that it is too slow for live streams.
+    assert!(!phone.offers_live(pc) && !pc.offers_live(phone));
+    assert!(phone.reaches(pc, "there") && pc.reaches(phone, "back"));
+    // Both show the same latency.
+    let end = Instant::now() + PATIENCE;
+    loop {
+        let shown = |at: &Device, of: &Device| at.latencies.lock().unwrap().get(&of.id()).copied();
+        let (here, there) = (shown(phone, pc), shown(pc, phone));
+        if here.is_some() && here == there {
+            break;
+        }
+        assert!(Instant::now() < end, "different latencies: {here:?} {there:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A way without Bluetooth takes over.
+    phone.node.set_paused(better.id(), false);
+    phone.wait_way(pc, |way| way == through(better));
+    assert!(phone.offers_live(pc) && pc.offers_live(phone));
+    assert!(phone.reaches(pc, "there") && pc.reaches(phone, "back"));
+}
+
+#[test]
+fn a_way_leads_over_bluetooth_only_once() {
+    let all = network(&[Tablet, Phone, Phone], &[]);
+    let (bridge, one, other) = (&all[0], &all[1], &all[2]);
+    let _air = (air::connect(&bridge.node, &one.node), air::connect(&bridge.node, &other.node));
+    bridge.wait_way(one, |way| way == "bluetooth");
+    bridge.wait_way(other, |way| way == "bluetooth");
+    std::thread::sleep(Duration::from_secs(7));
+    assert_eq!((one.way(other), other.way(one)), (None, None));
 }
 
 fn text(text: String) -> FeatureMessage {

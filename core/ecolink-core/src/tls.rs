@@ -28,6 +28,8 @@ use rustls::{
 
 use crate::{CoreError, identity::Identity, kx::X25519MlKem768};
 
+/// Bytes. More waiting datagrams would only be late.
+pub(crate) const DATAGRAM_BUFFER: usize = 256 * 1024;
 const ALPN: &[u8] = b"ecolink/1";
 pub(crate) const SERVER_NAME: &str = "ecolink";
 /// DER header of an Ed25519 SubjectPublicKeyInfo; the 32 key bytes follow.
@@ -90,7 +92,7 @@ fn transport() -> Arc<TransportConfig> {
     transport.max_concurrent_bidi_streams(256u32.into());
     // Packets of other devices, see `relay`. When it is full, the oldest ones are
     // dropped. A larger one would only add delay.
-    transport.datagram_send_buffer_size(256 * 1024);
+    transport.datagram_send_buffer_size(DATAGRAM_BUFFER);
     Arc::new(transport)
 }
 

@@ -26,7 +26,7 @@ use crate::proto::browse_response::Response;
 use crate::proto::stream_control::StreamAction;
 use crate::proto::stream_header::Content;
 use crate::proto::{DeviceStatus, FolderPage, StreamInfo};
-use crate::radio::{self, Radio, RadioChannel, RadioLink, is_radio, is_virtual, without_live};
+use crate::radio::{self, Radio, RadioChannel, RadioLink, is_bluetooth, is_radio, is_relay, is_virtual, without_live};
 use crate::transfer::{self, FileSource, Transfer, Transfers, Wish};
 use crate::{
     CoreError, DeviceInfo, DeviceKind, PairingCode, PeerRecord, WakeCall, discovery, net, relay, tls, wake, wire,
@@ -664,6 +664,8 @@ pub(crate) struct Session {
     pub(crate) reaches: Vec<proto::Reach>,
     /// The last few round trips.
     rtts: VecDeque<Duration>,
+    /// What the other side measures, in milliseconds.
+    other_rtt: Option<u32>,
     /// Another address at which the device was seen, and when the ways were compared.
     other_address: Option<SocketAddr>,
     compared: Instant,
@@ -768,6 +770,10 @@ enum Registration {
     Paused,
 }
 
+pub(crate) fn millis(duration: Duration) -> u32 {
+    duration.as_millis().try_into().unwrap_or(u32::MAX)
+}
+
 pub(crate) enum DialError {
     /// The user of the other device has disconnected this one.
     Paused,
@@ -784,6 +790,19 @@ impl Inner {
     pub(crate) fn network_connection(&self, id: &str) -> Result<Connection, CoreError> {
         self.connection(id).and_then(|c| {
             if is_radio(c.remote_address().ip()) { Err(CoreError::NotConnected) } else { Ok(c) }
+        })
+    }
+
+    pub(crate) fn has_session(&self, id: &str) -> bool {
+        lock(&self.sessions).contains_key(id)
+    }
+
+    /// The last step of a way through this device. Of the whole way, only one step may be
+    /// Bluetooth.
+    pub(crate) fn next_step(&self, id: &str, comes_over_bluetooth: bool) -> Option<Connection> {
+        self.connection(id).ok().filter(|c| {
+            let address = c.remote_address().ip();
+            !is_relay(address) && !(comes_over_bluetooth && is_radio(address))
         })
     }
 
@@ -860,7 +879,7 @@ impl Inner {
     /// that was stopped by force would only end when it times out.
     pub(crate) fn close_if_restarted(&self, id: &str, started: u64) {
         if let Some(session) = lock(&self.sessions).get(id)
-            && !is_radio(session.connection.remote_address().ip())
+            && !is_bluetooth(session.connection.remote_address().ip())
             && has_restarted(session.started, started)
         {
             session.connection.close(CLOSE_SHUTDOWN, b"");
@@ -1312,6 +1331,7 @@ impl Inner {
         let address = connection.remote_address().ip();
         if is_virtual(address) && self.direct_connection(&peer.device_id).is_some()
             || is_radio(address) && self.has_network_session(&peer.device_id)
+            || is_radio(address) && is_relay(address) && self.has_session(&peer.device_id)
         {
             connection.close(CLOSE_SHUTDOWN, b"");
             return Err(DialError::Failed);
@@ -1508,6 +1528,7 @@ impl Inner {
             attempt,
             reaches: vec![],
             rtts: VecDeque::new(),
+            other_rtt: None,
             other_address: None,
             compared: Instant::now(),
             retire,
@@ -1552,6 +1573,7 @@ impl Inner {
             }
         };
         tokio::pin!(ended);
+        let mut told = 0;
         let mut is_finished = false;
         let deadline = sleep(HANDOVER);
         tokio::pin!(deadline);
@@ -1616,8 +1638,7 @@ impl Inner {
                         break;
                     }
                 }
-                // Bluetooth is too slow to serve further devices.
-                Ok(()) = session_change.changed(), if !on_radio => {
+                Ok(()) = session_change.changed() => {
                     let now = self.reaches(&id);
                     if relay::has_changed(&reaches, &now) {
                         reaches.clone_from(&now);
@@ -1644,10 +1665,15 @@ impl Inner {
                             }
                             session.rtts.push_back(connection.rtt());
                         }
-                        self.emit(NodeEvent::Latency {
-                            device_id: id.clone(),
-                            rtt_ms: connection.rtt().as_millis().try_into().unwrap_or(u32::MAX),
-                        });
+                        let own = self.tell_latency(&id, &connection);
+                        // It is not shown for Bluetooth.
+                        if let Some(rtt_ms) = own.filter(|own| *own != told && !is_bluetooth(remote.ip())) {
+                            told = rtt_ms;
+                            let message = Body::Latency(proto::Latency { rtt_ms });
+                            if wire::send(&mut send, message).await.is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -1660,6 +1686,17 @@ impl Inner {
         if let Some(ConnectionError::ApplicationClosed(_)) = connection.close_reason() {
             registered.reason = DisconnectReason::ClosedByPeer;
         }
+    }
+
+    /// Reports the lower one of the measurements of both sides, so that both show the same.
+    /// Returns the own one, or nothing if there is a newer session.
+    fn tell_latency(&self, id: &str, connection: &Connection) -> Option<u32> {
+        let sessions = lock(&self.sessions);
+        let session = sessions.get(id).filter(|s| s.connection.stable_id() == connection.stable_id())?;
+        let own = millis(session.rtt());
+        let rtt_ms = session.other_rtt.map_or(own, |other| own.min(other));
+        self.emit(NodeEvent::Latency { device_id: id.to_owned(), rtt_ms });
+        Some(own)
     }
 
     /// A message on the control stream. Those from newer versions are ignored.
@@ -1688,6 +1725,14 @@ impl Inner {
             }
             Some(Body::Introduction(other)) => self.meet(id, other),
             Some(Body::PeerAddress(seen)) => self.seen_at(id, &seen),
+            Some(Body::Latency(other)) => {
+                if let Some(session) = lock(&self.sessions).get_mut(id)
+                    && session.connection.stable_id() == connection.stable_id()
+                {
+                    session.other_rtt = Some(other.rtt_ms);
+                }
+                self.tell_latency(id, connection);
+            }
             Some(Body::Reaches(list)) => self.keep_reaches(id, connection, list.devices),
             Some(Body::Introduced(done)) => self.introduced(id, done.device_id),
             Some(Body::WakeSecret(shared)) => self.keep_wake_secret(id, shared.secret),

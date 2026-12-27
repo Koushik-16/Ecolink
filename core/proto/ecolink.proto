@@ -91,6 +91,7 @@ message Envelope {
     PeerAddress peer_address = 11;
     Reaches reaches = 12;
     Probe probe = 13;
+    Latency latency = 14;
   }
 }
 
@@ -121,6 +122,14 @@ message Reaches {
 message Reach {
   string device_id = 1;
   uint32 rtt_ms = 2;
+  // Too slow for live streams. Only one step of a way may be like this.
+  bool over_bluetooth = 3;
+}
+
+// What the sender measures on this session. Both sides show the lower value, so that
+// they show the same one.
+message Latency {
+  uint32 rtt_ms = 1;
 }
 
 // Before Hello, to measure another way to a connected device. Answered by the same.
@@ -575,6 +584,9 @@ message Relay {
     string from = 2;  // for the other end: who is calling
   }
   // Neither: the answer, ready for packets.
+
+  // From the device in between: a step of the way is as slow as Bluetooth.
+  bool over_bluetooth = 3;
 }
 
 // The receiver answers with FileAnswer. The sender then writes the file from

@@ -145,18 +145,29 @@ struct Arrived {
     waker: Option<Waker>,
 }
 
-// Both are reserved, so no real network uses them.
+// All are reserved, so no real network uses them.
 const RADIO_NETWORK: u8 = 240;
 const RELAY_NETWORK: u8 = 241;
+const SLOW_RELAY_NETWORK: u8 = 242;
 
-/// The session runs over Bluetooth.
+/// The session runs over Bluetooth, at least in one step.
 pub(crate) fn is_radio(address: IpAddr) -> bool {
-    matches!(address, IpAddr::V4(ip) if ip.octets()[0] == RADIO_NETWORK)
+    matches!(address, IpAddr::V4(ip) if [RADIO_NETWORK, SLOW_RELAY_NETWORK].contains(&ip.octets()[0]))
+}
+
+/// The session runs directly over Bluetooth.
+pub(crate) fn is_bluetooth(address: IpAddr) -> bool {
+    is_radio(address) && !is_relay(address)
+}
+
+/// The session runs through another device.
+pub(crate) fn is_relay(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(ip) if [RELAY_NETWORK, SLOW_RELAY_NETWORK].contains(&ip.octets()[0]))
 }
 
 /// The session runs over Bluetooth or through another device.
 pub(crate) fn is_virtual(address: IpAddr) -> bool {
-    matches!(address, IpAddr::V4(ip) if [RADIO_NETWORK, RELAY_NETWORK].contains(&ip.octets()[0]))
+    is_radio(address) || is_relay(address)
 }
 
 /// What a device can do for others over Bluetooth.
@@ -181,10 +192,17 @@ impl Radio {
     }
 
     /// A way through the device `hub`. The second result ends when it is removed.
-    pub(crate) fn add_relay(&self, hub: String, hops: u8, send: Exit) -> (SocketAddr, oneshot::Receiver<()>) {
+    pub(crate) fn add_relay(
+        &self,
+        hub: String,
+        hops: u8,
+        over_bluetooth: bool,
+        send: Exit,
+    ) -> (SocketAddr, oneshot::Receiver<()>) {
         let (used, given_up) = oneshot::channel();
         let outlet = Outlet { send, hub: Some((hub, hops)), _used: Some(used) };
-        (self.insert(RELAY_NETWORK, outlet), given_up)
+        let network = if over_bluetooth { SLOW_RELAY_NETWORK } else { RELAY_NETWORK };
+        (self.insert(network, outlet), given_up)
     }
 
     fn insert(&self, network: u8, outlet: Outlet) -> SocketAddr {
