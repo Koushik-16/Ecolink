@@ -7,7 +7,7 @@
     <ScrollViewer>
         <StackPanel Style="{StaticResource PageContent}">
             <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Settings" />
-            <Grid Style="{StaticResource Card}">
+            <Grid x:Name="NameCard" Style="{StaticResource Card}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition />
                     <ColumnDefinition Width="Auto" />
@@ -16,7 +16,7 @@
                     <TextBlock Text="Name of this PC" />
                     <TextBlock Style="{StaticResource SecondaryText}" Text="Shown on your other devices. Saving reconnects them." />
                 </StackPanel>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                <StackPanel x:Name="NameActions" Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
                     <TextBox x:Name="NameBox" Width="200" AutomationProperties.Name="Name of this PC" MaxLength="64" TextChanged="OnNameChanged" />
                     <Button x:Name="SaveName" Click="OnSaveName" Content="Save" IsEnabled="False" />
                 </StackPanel>

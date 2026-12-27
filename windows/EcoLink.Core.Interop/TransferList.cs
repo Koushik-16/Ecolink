@@ -42,6 +42,11 @@ public sealed partial class TransferItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusText), nameof(Percent))]
     public partial ulong Transferred { get; internal set; }
 
+    /// <summary>The device is connected, but only over Bluetooth.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    public partial bool NeedsWiFi { get; internal set; }
+
     public string? Error { get; internal set; }
 
     public double Percent => Size == 0 ? 0 : 100.0 * Transferred / Size;
@@ -57,7 +62,7 @@ public sealed partial class TransferItem : ObservableObject
 
     public string StatusText => State switch
     {
-        TransferState.Waiting => $"Waiting for {DeviceName}",
+        TransferState.Waiting => NeedsWiFi ? "Waiting for Wi-Fi: too large for Bluetooth" : $"Waiting for {DeviceName}",
         TransferState.Running => $"{Format.Size(Transferred)} of {Format.Size(Size)}{SpeedText()}",
         TransferState.Paused => $"Paused at {Percent:0} %",
         TransferState.Done => Format.Size(Size),
@@ -91,6 +96,8 @@ public sealed class TransferList
 {
     private const string Setting = "transfers";
     private const int MaxFinished = 100;
+    /// <summary>The core sends larger files only over a network.</summary>
+    internal const ulong MaxOverBluetooth = 20 * 1024 * 1024;
 
     private readonly DeviceHub _hub;
 
@@ -189,8 +196,18 @@ public sealed class TransferList
         }
     }
 
+    /// <summary>The way to the device has changed.</summary>
+    internal void Check(Device device)
+    {
+        foreach (var item in Items.Where(i => i.IsUnfinished && i.DeviceId == device.Id)) Check(item, device);
+    }
+
+    private static void Check(TransferItem item, Device? device) =>
+        item.NeedsWiFi = item.Size > MaxOverBluetooth && device is { IsConnected: true, IsOnBluetooth: true };
+
     private void Start(TransferItem item)
     {
+        Check(item, _hub.Find(item.DeviceId));
         try
         {
             var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(item.Path!)).ToUnixTimeMilliseconds();
@@ -216,6 +233,7 @@ public sealed class TransferList
             if (old is not null) Items.Remove(old);
             item = new TransferItem(change.Id, change.DeviceId, device.Name, change.Name, outgoing: false, change.Size);
             Items.Insert(0, item);
+            Check(item, device);
         }
         item.Transferred = change.Transferred;
         item.Error = change.Error;

@@ -16,9 +16,20 @@ public sealed partial class ClipboardPage : Page
         Loaded += (_, _) =>
         {
             Clips.History.CollectionChanged += OnChanged;
+            App.Hub.DayChanged += OnDayChanged;
             OnChanged(null, null);
         };
-        Unloaded += (_, _) => Clips.History.CollectionChanged -= OnChanged;
+        Unloaded += (_, _) =>
+        {
+            Clips.History.CollectionChanged -= OnChanged;
+            App.Hub.DayChanged -= OnDayChanged;
+        };
+    }
+
+    private void OnDayChanged()
+    {
+        List.ItemsSource = null;
+        OnChanged(null, null);
     }
 
     public ClipboardSync Clips { get; } = App.Hub.Clipboard;

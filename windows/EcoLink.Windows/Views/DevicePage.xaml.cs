@@ -44,6 +44,7 @@ public sealed partial class DevicePage : Page
     public DevicePage()
     {
         InitializeComponent();
+        WrapRow.MoveBelow(Header, MainActions, 690);
         AppList.ItemsSource = _shownApps;
         _volume.Tick += (_, _) =>
         {
@@ -281,7 +282,7 @@ public sealed partial class DevicePage : Page
         AppsNote.Text = Device switch
         {
             { IsPaused: true } => $"You disconnected {Device.Name}. Press Connect to use it again.",
-            { IsConnected: false } => $"{Device.Name} is not connected. Open EcoLink on it. Both devices must be on the same network and have EcoLink 0.2 or newer.",
+            { IsConnected: false } => $"{Device.Name} is not connected. Open EcoLink on it. Both devices must be on the same network or hotspot and have EcoLink 0.2 or newer.",
             { CanShowApps: false } => $"To see the apps, open the settings of EcoLink on {Device.Name} and allow opening apps (Android calls it \"Display over other apps\").",
             { Apps: null } => "Loading the apps…",
             _ => $"Click an app to open it on {Device.Name} and mirror it here. Right-click one to pin it.",

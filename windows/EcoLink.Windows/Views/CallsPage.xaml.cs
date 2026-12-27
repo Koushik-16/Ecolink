@@ -103,6 +103,7 @@ public sealed partial class CallsPage : Page
     public CallsPage()
     {
         InitializeComponent();
+        SizeChanged += (_, _) => Arrange();
         NavigationCacheMode = NavigationCacheMode.Enabled;
         People.ItemsSource = _people;
         string[] letters = ["", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "", "+", ""];
@@ -112,11 +113,13 @@ public sealed partial class CallsPage : Page
             App.Hub.Devices.CollectionChanged += OnDevicesChanged;
             foreach (var device in App.Hub.Devices) device.PropertyChanged += OnDeviceChanged;
             App.Hub.CallBook.Changed += ShowPeople;
+            App.Hub.DayChanged += ShowPeople;
             FindPhones();
         };
         Unloaded += (_, _) =>
         {
             App.Hub.CallBook.Changed -= ShowPeople;
+            App.Hub.DayChanged -= ShowPeople;
             App.Hub.Devices.CollectionChanged -= OnDevicesChanged;
             foreach (var device in App.Hub.Devices) device.PropertyChanged -= OnDeviceChanged;
         };
@@ -268,6 +271,24 @@ public sealed partial class CallsPage : Page
 
     // ---- Recent calls and contacts -----------------------------------------
 
+    private const double RoomForBoth = 660, RoomForTabsAndKinds = 430;
+    private bool _isNarrow;
+
+    /// <summary>Without room for both, the keypad is a tab of its own.</summary>
+    private void Arrange()
+    {
+        _isNarrow = ActualWidth < RoomForBoth;
+        DialColumn.Width = _isNarrow ? GridLength.Auto : new GridLength(280);
+        Grid.SetColumnSpan(DialPane, _isNarrow ? 2 : 1);
+        DialPane.Margin = new Thickness(0, _isNarrow ? 56 : 0, 0, 0);
+        Grid.SetColumn(ListPane, _isNarrow ? 0 : 1);
+        Grid.SetColumnSpan(ListPane, _isNarrow ? 2 : 1);
+        Grid.SetRow(Kinds, ActualWidth - (_isNarrow ? 72 : 376) < RoomForTabsAndKinds + (_isNarrow ? 90 : 0) ? 1 : 0);
+        KeypadTab.Visibility = DevicesPage.If(_isNarrow);
+        if (!_isNarrow && Tabs.SelectedItem == KeypadTab) Tabs.SelectedItem = RecentTab;
+        ShowPeople();
+    }
+
     private void OnTab(SelectorBar sender, SelectorBarSelectionChangedEventArgs e) => ShowPeople();
 
     private void OnKind(object sender, SelectionChangedEventArgs e) => ShowPeople();
@@ -281,6 +302,9 @@ public sealed partial class CallsPage : Page
     private void ShowPeople()
     {
         if (Tabs is null || People is null) return;
+        var isKeypad = _isNarrow && Tabs.SelectedItem == KeypadTab;
+        DialPane.Visibility = DevicesPage.If(!_isNarrow || isKeypad);
+        People.Visibility = DevicesPage.If(!isKeypad);
         var book = _phone?.PhoneBook;
         var search = PhoneInCall is not null ? "" : DialText.Text.Trim();
         var canText = _phone is { CanText: true };
@@ -319,10 +343,15 @@ public sealed partial class CallsPage : Page
         var shown = (_phone, (object?)Tabs.SelectedItem, $"{(Kinds.SelectedItem as FrameworkElement)?.Tag} {search}");
         if (shown != _shown && people.Count > 0) People.ScrollIntoView(people[0]);
         _shown = shown;
-        NoPeople.Visibility = people.Count == 0 && _phone is not null ? Visibility.Visible : Visibility.Collapsed;
+        NoPeople.Visibility = people.Count == 0 && _phone is not null && !isKeypad ? Visibility.Visible : Visibility.Collapsed;
         NoPeople.Text = search.Length > 0 ? "Nothing found"
             : Tabs.SelectedItem == FavoritesTab ? "Click a person in Recent or Contacts to make them a favorite, choose a speed dial key or write a note."
-            : book is null ? "Allow contacts and call history in EcoLink on the phone to see them here." : "Nothing here yet";
+            : book is null ? "Allow contacts and call history in EcoLink on the phone to see them here."
+            // The phone does not say whether it has no calls or may not read them.
+            : Tabs.SelectedItem != ContactsTab && book.RecentCalls.Length == 0
+                ? $"No calls yet. If {_phone!.Name} has some: open its Android settings, Apps, EcoLink, Permissions, and allow \"Call logs\". Then open EcoLink there once."
+            : Tabs.SelectedItem == ContactsTab && book.Contacts.Length == 0 ? $"No contacts yet. If {_phone!.Name} has some, allow contacts in the settings of EcoLink on it."
+            : "Nothing here yet";
     }
 
     private static PersonCard PersonOf(object sender) => (PersonCard)((FrameworkElement)sender).Tag;

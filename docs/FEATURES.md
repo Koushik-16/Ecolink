@@ -10,6 +10,10 @@
   has to be scanned.
 - A home page with all devices, their battery and connection, and a control panel for each one that shows only what the
   two can do together.
+- Works in any Wi-Fi, or on the hotspot of any one device: PC, tablet or phone. It needs no internet.
+- Works across networks: if some devices are on the Wi-Fi and others on a hotspot, a device that reaches both passes the
+  connection on, also over Bluetooth. It cannot read what it passes on.
+- Always takes the fastest way, and changes to a better one without interrupting messages, files or live streams.
 - Connects again by itself after a restart, a lost network, or when a device wakes up. Stays connected while locked.
 - Disconnect a device for a while, or remove it on both sides.
 - Every connection has a post-quantum key exchange (ML-KEM-768 together with X25519).
@@ -87,25 +91,28 @@ Off until the user of the PC allows it for that device.
 
 ## Appearance
 
-- Light and dark, phone and tablet layouts, large touch areas and labels for screen readers.
+- Light and dark, layouts for small phones, landscape, tablets and large text, large touch areas and labels for screen readers.
 
 ## What has been tested
 
-EcoLink is young. This is the honest state of version 0.2.0:
+EcoLink is young. This is the honest state of version 0.2.1:
 
 | | State |
 | --- | --- |
-| Core: pairing, connecting, transfers, Bluetooth link, disconnecting, encrypted database | 65 automatic tests |
+| Core: pairing, connecting, transfers, Bluetooth link, disconnecting, moving to another network, ways through other devices, changes of the way under load, encrypted database | 84 automatic tests |
 | Post-quantum key exchange | Automatic tests, also with lost packets, and connections with OpenSSL 4.1.0 in both directions. PC, phone and tablet connected with each other after the update from 0.1.0, still paired |
-| Android: logic and screens | 90 automatic tests |
-| PC, vivo T2 Pro 5G (Android 15) and Samsung Galaxy Tab S9 FE (Android 17) connected together | Tried on the devices |
-| Recent calls and video previews on another device | Tried on the devices |
+| Android: logic and screens, each screen in six sizes from a small phone to a tablet | 271 automatic tests |
+| Two phones, a tablet and a PC on the hotspot of one of the phones | Tried on the devices: all connected with each other, answers after 3 to 15 ms |
+| Two networks at once | Tried: a phone on the router and one with a hotspot, connected through a tablet with Bluetooth. Through a PC or without Bluetooth: automatic tests only |
+| Hotspot of a PC or a tablet | Automatic tests only, **not yet tried** |
+| PC, vivo T2 Pro 5G (Android 15), Samsung Galaxy A56 and Tab S9 FE (Android 17) connected together | Tried on the devices |
+| Recent calls, conversations and video previews on another device, watching the screen of a phone on the tablet | Tried on the devices |
 | Staying connected while locked | Phone and tablet locked for over 3 minutes with a cable attached: no interruption. A long test on battery is still open |
 | Calls, conferences, reminders, screening of callers, text messages, remote control, sharing headphones, Bluetooth link between real devices | Written and checked by automatic tests where possible, **not yet tried enough on real devices** |
 
 | Windows | State |
 | --- | --- |
-| Files with pause and resume, folders, clipboard, messages, calls with two phones, disconnecting, commands and control of the PC | 68 automatic tests |
+| Files with pause and resume, folders, clipboard, messages, calls with two phones, disconnecting, ways through other devices, commands and control of the PC | 77 automatic tests |
 | Files in Windows Explorer, commands, volume and sound outputs, ping, pictures in messages, choice of SIM, input from a device | Tried with a simulated phone, **not yet with a real one** |
 | Pen, sleep and shut down by command, locking when a device leaves, notifications of the PC | Written, **not yet tried** |
 | Pairing, reconnecting, recent calls, photos with previews | Tried with a real phone and tablet |

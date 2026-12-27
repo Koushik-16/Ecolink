@@ -57,7 +57,7 @@ fun controlsFor(other: LinkedDevice, ownAbilities: Set<String>): List<Control> {
     val theirs = other.features
     val isPc = other.peer.kind == DeviceKind.PC
     // Screens and cameras go to the Windows app and to every device that says it can show them.
-    val hasViewer = isPc || "viewer" in theirs
+    val hasViewer = isPc && !other.isOverBluetooth || "viewer" in theirs
     return buildList {
         if ("screen" in theirs) add(Control.MirrorScreen)
         if ("apps" in theirs) add(Control.Apps)

@@ -18,11 +18,17 @@ data class LinkedDevice(
     val isPaused: Boolean = false,
     /** Nothing has arrived from it for a while. It has probably left the network. */
     val isQuiet: Boolean = false,
+    /** The name of the device that passes the connection on, if the two do not reach each other directly. */
+    val through: String? = null,
 ) {
     val isConnected: Boolean get() = address != null
 
     /** Without a network in common: slower, and without live pictures and sound. */
-    val isOverBluetooth: Boolean get() = address == "bluetooth"
+    val isOverBluetooth: Boolean get() = address?.substringBefore(':') == "bluetooth"
+
+    /** The id of the device in between. */
+    val hub: String?
+        get() = address?.takeIf { it.startsWith("relay:") || it.startsWith("bluetooth:") }?.substringAfter(':')
 }
 
 /** Two phones of the same model often have the same name. The one paired first keeps it. */
@@ -62,9 +68,16 @@ data class LinkState(
 
     /** Fills in what depends on all devices together. */
     private fun completed() = copy(
-        devices = devices.withLabels().map {
-            val isPaused = it.peer.deviceId in paused
-            if (it.isPaused == isPaused) it else it.copy(isPaused = isPaused)
+        devices = devices.withLabels().let { all ->
+            all.map { device ->
+                val isPaused = device.peer.deviceId in paused
+                val through = device.hub?.let { hub -> all.find { it.peer.deviceId == hub }?.label }
+                if (device.isPaused == isPaused && device.through == through) {
+                    device
+                } else {
+                    device.copy(isPaused = isPaused, through = through)
+                }
+            }
         }
     )
 
@@ -75,7 +88,10 @@ data class LinkState(
         is NodeEvent.PeerRemoved ->
             copy(devices = devices.filterNot { it.peer.deviceId == event.deviceId }, paused = paused - event.deviceId)
         is NodeEvent.SessionUp ->
-            update(event.deviceId) { LinkedDevice(it.peer, event.address, features = event.features.toSet()) }
+            // While connected, only the way has changed. The status stays until the next one arrives.
+            update(event.deviceId) {
+                LinkedDevice(it.peer, event.address, status = it.status, features = event.features.toSet())
+            }
         is NodeEvent.SessionDown -> update(event.deviceId) { LinkedDevice(it.peer) }
         is NodeEvent.Status -> update(event.deviceId) {
             val current = event.status.features.toSet().ifEmpty { it.features }

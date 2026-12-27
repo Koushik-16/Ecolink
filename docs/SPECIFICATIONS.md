@@ -22,6 +22,7 @@ Group: one PC and several Android devices; developed for five and more.
 | Discovery | mDNS `_ecolink._udp`, and signed broadcasts on UDP 47801 every 3 seconds while a device is missing |
 | Keep-alive | Every 4 seconds; a silent session ends after 30 seconds |
 | Reconnecting | After 1 second, then slower up to 60 seconds; at once when the network changes or the screen turns on |
+| Ways through others | The same end-to-end encrypted QUIC session inside datagrams of the connections with the device in between; at most two devices, chosen by round-trip time |
 | Bluetooth link | Bluetooth Classic RFCOMM, service `284f4860-a8c7-48df-ba4d-72bec4b412d7`, same QUIC sessions inside |
 | Wake-up | Bluetooth LE advertisement (Android), Wake-on-LAN on UDP 9 (PC) |
 | Messages | Protocol Buffers, protocol version 1 ([`ecolink.proto`](../core/proto/ecolink.proto)) |

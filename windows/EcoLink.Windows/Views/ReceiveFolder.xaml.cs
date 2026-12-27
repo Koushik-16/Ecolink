@@ -12,6 +12,7 @@ public sealed partial class ReceiveFolder : UserControl
     public ReceiveFolder()
     {
         InitializeComponent();
+        WrapRow.MoveBelow(Box, Actions, 520);
         Show();
     }
 

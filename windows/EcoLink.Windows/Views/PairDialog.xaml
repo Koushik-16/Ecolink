@@ -10,7 +10,7 @@
     <Grid Width="420">
         <StackPanel x:Name="CodePanel" Spacing="16">
             <TextBlock TextWrapping="Wrap">
-                <Run Text="1.  Connect your phone or tablet to the same Wi-Fi as this PC." /><LineBreak />
+                <Run Text="1.  Connect your phone or tablet to the same network as this PC. The hotspot of any of your devices works too, also the one of this PC." /><LineBreak />
                 <Run Text="2.  Open EcoLink on it and scan this code." />
             </TextBlock>
             <!-- Always black on white, with a quiet zone, so cameras can read it in dark mode too. -->

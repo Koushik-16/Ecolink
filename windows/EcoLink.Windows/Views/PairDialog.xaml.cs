@@ -46,7 +46,7 @@ public sealed partial class PairDialog : ContentDialog
         catch (CoreException e)
         {
             ShowProblem(e is CoreException.NoNetwork
-                ? "This PC is not connected to a network. Connect it to the Wi-Fi your phone uses, or to your phone's hotspot, and try again."
+                ? "This PC is not connected to a network. Connect it to the Wi-Fi your phone uses or to a hotspot of another device, or turn on the hotspot of this PC, and try again."
                 : $"A code could not be created. {e.Message}");
             return;
         }

@@ -9,7 +9,8 @@
         <StackPanel Style="{StaticResource PageContent}">
             <Grid>
                 <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Clipboard" />
-                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="16">
+                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
+                    <AutoSuggestBox x:Name="Search" Width="180" PlaceholderText="Search" QueryIcon="Find" TextChanged="OnSearch" />
                     <Button x:Name="ClearButton" Click="OnClear" Content="Clear" />
                 </StackPanel>
             </Grid>
@@ -17,7 +18,6 @@
             <StackPanel Orientation="Horizontal" Spacing="24">
                 <ToggleSwitch x:Name="Sends" MinWidth="0" AutomationProperties.Name="Send" OffContent="Send what I copy" OnContent="Send what I copy" Toggled="OnToggled" />
                 <ToggleSwitch x:Name="Receives" MinWidth="0" AutomationProperties.Name="Receive" OffContent="Receive from devices" OnContent="Receive from devices" Toggled="OnToggled" />
-                <AutoSuggestBox x:Name="Search" Width="240" PlaceholderText="Search" QueryIcon="Find" TextChanged="OnSearch" />
             </StackPanel>
             <ItemsRepeater x:Name="List">
                 <ItemsRepeater.Layout><StackLayout Spacing="8" /></ItemsRepeater.Layout>

@@ -33,6 +33,31 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusText))]
     public partial DateTimeOffset? LastSeen { get; internal set; }
 
+    /// <summary>
+    /// Nothing arrived for a while: it has probably left the network. The connection ends some time later.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    public partial bool IsUnsure { get; private set; }
+
+    private DateTime _heard;
+
+    internal void Heard(DateTime now)
+    {
+        _heard = now;
+        IsUnsure = false;
+    }
+
+    /// <summary>The times in it are relative to today.</summary>
+    internal void Refresh(DateTime now, bool isNewDay)
+    {
+        IsUnsure = IsConnected && now - _heard > Silence;
+        if (isNewDay) OnPropertyChanged(nameof(StatusText));
+    }
+
+    /// <summary>Both devices send something every few seconds, even if the user does nothing.</summary>
+    internal static readonly TimeSpan Silence = TimeSpan.FromSeconds(12);
+
     /// <summary>A wake-up call to this device is under way.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusText), nameof(CanCall))]
@@ -106,7 +131,8 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
 
     public string StatusText => IsCalling ? "Calling…" : IsPaused ? "Disconnected by you" : (IsConnected, LastSeen) switch
     {
-        (true, _) => IsOnBluetooth ? "Connected over Bluetooth" : "Connected",
+        (true, _) when IsUnsure => "Checking the connection…",
+        (true, _) => $"Connected{(Through.Length > 0 ? $" through {Through}" : "")}{(IsOnBluetooth ? " over Bluetooth" : "")}",
         (_, { } seen) => $"Offline · last seen {FormatTime(seen.LocalDateTime)}",
         _ => "Offline",
     };
@@ -139,10 +165,20 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
 
     public string ConnectionAction => IsPaused ? "Connect" : "Disconnect";
 
-    /// <summary>Connected without a common network. Live pictures and sound need Wi-Fi.</summary>
+    /// <summary>
+    /// Bluetooth is at least a part of the way to the device. Live pictures, sound and large files need Wi-Fi.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusText))]
     public partial bool IsOnBluetooth { get; internal set; }
+
+    /// <summary>
+    /// The name of the device that passes everything on, if there is no direct way, for example from the Wi-Fi
+    /// to a hotspot. It cannot read what it passes on. Otherwise empty.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    public partial string Through { get; internal set; } = "";
 
     public string NetworkText => (IsConnected, Status?.Network) switch
     {
@@ -200,6 +236,7 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
         NowPlaying = null;
         Calls = null;
         IsConnected = false;
+        IsUnsure = false;
     }
 
     private static string FormatTime(DateTime time) =>

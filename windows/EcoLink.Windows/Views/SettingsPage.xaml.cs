@@ -14,6 +14,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        WrapRow.MoveBelow(NameCard, NameActions, 520);
         NameBox.Text = _hub.DeviceName;
         IntroductionSwitch.IsOn = _hub.ConnectsDevices;
         ConnectedSwitch.IsOn = WindowsSettings.StaysConnected;

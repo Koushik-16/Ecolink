@@ -1,2 +1,2 @@
-114c6008a684ab740adc1acfb8cb67e3e5c93ffa65920b032d5530460b4ee764  EcoLink-0.2.0-android.apk
-ebb7a677023d55723aff3612f084738ad58d2f7b51fcf54d3bf1a52f34ad5256  EcoLink-0.2.0-win-x64.exe
+eab2f74a6d401bd56a6bbeda3b2ff4b3f3bfaf0e25a41631b37f014a9ab00066  EcoLink-0.2.1-android.apk
+6419abae7e540eec498538555532ea7802a054e169bc281a2d4a22dfddab3207  EcoLink-0.2.1-win-x64.exe

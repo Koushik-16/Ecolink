@@ -36,6 +36,7 @@ public sealed class DeviceHub : IDisposable
     public static readonly string[] BasicFeatures = ["files", "browse", "clipboard", "ping"];
     private DeviceStatus _status = new(null, false, 0, 0, "", [], "", null, null, "", null, false, false, []);
     private Node? _node;
+    private Listener? _listener;
 
     /// <param name="Port">Another free port is used when this one is taken.</param>
     /// <param name="Advertise">Sends the data over Bluetooth LE until the result is disposed.</param>
@@ -91,7 +92,10 @@ public sealed class DeviceHub : IDisposable
     /// <summary>The calls of a phone changed.</summary>
     public event Action<Device>? CallsChanged;
 
+    /// <summary>Also after a change of the way, for example from Bluetooth to Wi-Fi: what was just sent may be lost.</summary>
     internal event Action<Device>? Connected;
+    /// <summary>Only if the device was offline before.</summary>
+    internal event Action<Device>? Joined;
     public event Action<Device>? DeviceConnected;
     public event Action<Device>? DeviceDisconnected;
     internal event Action<Device>? Removed;
@@ -109,6 +113,8 @@ public sealed class DeviceHub : IDisposable
     /// <summary>This PC's addresses changed, so a shown code is out of date.</summary>
     public event Action? NetworkChanged;
     public event Action? LogChanged;
+    /// <summary>Texts such as "today" and "Yesterday" are out of date.</summary>
+    public event Action? DayChanged;
 
     public string DeviceId => _node?.DeviceId() ?? "";
     public ushort Port => _node?.ListenPort() ?? 0;
@@ -131,7 +137,8 @@ public sealed class DeviceHub : IDisposable
         var info = new DeviceInfo(DeviceName, _options.Kind, "Windows PC", AppVersion);
         var config = new NodeConfig(info, _options.Port, _options.BindAddress, _options.Discovery, NetworkAdapters.WakeAddresses(),
             OwnFeatures, DownloadFolder);
-        _node = Node.Start(config, _store.Read(s => s.Identity()), _store.Read(s => s.Peers()), new Listener(this));
+        _listener = new Listener(this);
+        _node = Node.Start(config, _store.Read(s => s.Identity()), _store.Read(s => s.Peers()), _listener);
         foreach (var device in Devices.Where(d => d.IsPaused)) _node.SetPaused(device.Id, true);
         _node.SetIntroductions(ConnectsDevices);
         _node.SetStatus(_status);
@@ -146,7 +153,7 @@ public sealed class DeviceHub : IDisposable
         if (_node is not { } node) return;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         Sync.Stop();
-        _node = null;
+        (_node, _listener) = (null, null);
         node.Stop();
         node.Dispose();
         foreach (var device in Devices.Where(d => d.IsConnected)) MarkOffline(device);
@@ -548,7 +555,7 @@ public sealed class DeviceHub : IDisposable
         NetworkChanged?.Invoke();
     });
 
-    private void Handle(NodeEvent nodeEvent)
+    internal void Handle(NodeEvent nodeEvent)
     {
         switch (nodeEvent)
         {
@@ -579,9 +586,17 @@ public sealed class DeviceHub : IDisposable
             case NodeEvent.SessionUp(var id, var address, var features) when Find(id) is { } device:
                 // A device can replace its connection without going offline in between.
                 var isNew = !device.IsConnected;
-                device.IsOnBluetooth = address == "bluetooth";
+                var way = address.Split(':');
+                device.IsOnBluetooth = way[0] == "bluetooth";
+                device.Through = way is ["bluetooth" or "relay", var other] ? Find(other)?.Name ?? "another device" : "";
+                device.Heard(DateTime.Now);
                 device.SetConnected(features);
-                if (isNew) Log("connected", device);
+                Transfers.Check(device);
+                if (isNew)
+                {
+                    Log("connected", device);
+                    Joined?.Invoke(device);
+                }
                 Connected?.Invoke(device);
                 DeviceConnected?.Invoke(device);
                 break;
@@ -589,9 +604,11 @@ public sealed class DeviceHub : IDisposable
                 MarkOffline(device);
                 break;
             case NodeEvent.Latency(var id, var ms) when Find(id) is { IsConnected: true } device:
+                device.Heard(DateTime.Now);
                 device.LatencyMs = ms;
                 break;
             case NodeEvent.Status(var id, var status) when Find(id) is { IsConnected: true } device:
+                device.Heard(DateTime.Now);
                 device.SetStatus(status);
                 CheckBattery(device, status);
                 break;
@@ -663,11 +680,23 @@ public sealed class DeviceHub : IDisposable
 
     internal Device? Find(string id) => Devices.FirstOrDefault(d => d.Id == id);
 
+    private DateTime _day = DateTime.Today;
+
+    /// <summary>Call this every few seconds, for what changes without a message from a device.</summary>
+    public void Refresh(DateTime now)
+    {
+        var isNewDay = now.Date != _day;
+        _day = now.Date;
+        foreach (var device in Devices) device.Refresh(now, isNewDay);
+        if (isNewDay) DayChanged?.Invoke();
+    }
+
     private void MarkOffline(Device device)
     {
         device.LastSeen = DateTimeOffset.UtcNow;
         var hadCalls = device.Calls is { Calls.Length: > 0 };
         device.SetOffline();
+        Transfers.Check(device);
         _asked.RemoveWhere(s => s.EndsWith(device.Id.ToLowerInvariant()));
         Sync.OnOffline(device);
         if (hadCalls) CallsChanged?.Invoke(device);
@@ -691,13 +720,13 @@ public sealed class DeviceHub : IDisposable
             ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
             : null;
 
-    /// <summary>Called by the core on its own threads.</summary>
+    /// <summary>Called by the core on its own thread. The next event waits until this returns.</summary>
     private sealed class Listener(DeviceHub hub) : NodeListener
     {
         public void OnEvent(NodeEvent nodeEvent) => hub._dispatch(() =>
         {
-            // Events still queued when the hub stops belong to connections that are gone.
-            if (hub._node is not null) hub.Handle(nodeEvent);
+            // Events still queued when the hub stops belong to connections that are gone, also if it runs again.
+            if (hub._node is not null && hub._listener == this) hub.Handle(nodeEvent);
         });
     }
 }

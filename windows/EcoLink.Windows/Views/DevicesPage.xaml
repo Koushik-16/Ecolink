@@ -76,7 +76,7 @@
                                     </Grid.ColumnDefinitions>
                                     <FontIcon FontSize="28" Glyph="{x:Bind local:DevicesPage.Glyph(Kind)}" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Description, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Description, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <Ellipse
                                                 Width="8"
@@ -85,14 +85,13 @@
                                                 Visibility="{x:Bind IsConnected, Mode=OneWay}" />
                                             <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind StatusText, Mode=OneWay}" />
                                         </StackPanel>
+                                        <TextBlock
+                                            AutomationProperties.Name="{x:Bind local:DevicesPage.BatteryLabel(BatteryText), Mode=OneWay}"
+                                            Style="{StaticResource SecondaryText}"
+                                            Text="{x:Bind BatteryText, Mode=OneWay}"
+                                            Visibility="{x:Bind local:DevicesPage.IfText(BatteryText), Mode=OneWay}" />
                                         <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind DetailText, Mode=OneWay}" Visibility="{x:Bind local:DevicesPage.IfText(DetailText), Mode=OneWay}" />
                                     </StackPanel>
-                                    <TextBlock
-                                        Grid.Column="2"
-                                        VerticalAlignment="Center"
-                                        AutomationProperties.Name="{x:Bind local:DevicesPage.BatteryLabel(BatteryText), Mode=OneWay}"
-                                        Style="{StaticResource SecondaryText}"
-                                        Text="{x:Bind BatteryText, Mode=OneWay}" />
                                     <FontIcon Grid.Column="3" FontSize="12" Glyph="&#xE76C;" />
                                 </Grid>
                             </Button>
@@ -127,12 +126,10 @@
                                     </MenuFlyout>
                                 </Button.Flyout>
                             </Button>
-                            <StackPanel
+                            <local:WrapRow
                                 Grid.Row="1"
                                 Grid.ColumnSpan="5"
                                 Margin="0,12,0,0"
-                                Orientation="Horizontal"
-                                Spacing="8"
                                 Visibility="{x:Bind IsConnected, Mode=OneWay}">
                                 <Button AutomationProperties.Name="Send files" Click="OnSend" Tag="{x:Bind}" Visibility="{x:Bind CanReceiveFiles, Mode=OneWay}">
                                     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE898;" /><TextBlock Text="Send files" /></StackPanel>
@@ -159,7 +156,7 @@
                                 <Button AutomationProperties.Name="Sound" Click="OnSound" Tag="{x:Bind}" Visibility="{x:Bind CanShareAudio, Mode=OneWay}">
                                     <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon FontSize="16" Glyph="&#xE767;" /><TextBlock Text="Sound" /></StackPanel>
                                 </Button>
-                            </StackPanel>
+                            </local:WrapRow>
                             <local:PlayerBar
                                 Grid.Row="2"
                                 Grid.ColumnSpan="5"

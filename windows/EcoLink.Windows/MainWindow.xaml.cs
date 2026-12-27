@@ -28,9 +28,11 @@ public sealed partial class MainWindow : Window
         else AppWindow.Resize(size);
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = (int)(560 * scale);
+            presenter.PreferredMinimumWidth = (int)(480 * scale);
             presenter.PreferredMinimumHeight = (int)(480 * scale);
         }
+        // In a narrow window the menu button is above the page instead of beside it.
+        Navigation.DisplayModeChanged += (_, e) => Pages.Margin = new Thickness(0, e.DisplayMode == NavigationViewDisplayMode.Minimal ? 20 : 0, 0, 0);
         AppWindow.Closing += (_, e) =>
         {
             if (_closing) return;

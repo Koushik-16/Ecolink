@@ -47,6 +47,14 @@ class ControlsTest {
     }
 
     @Test
+    fun aPcOverBluetoothShowsNoPictures() {
+        for (address in listOf("bluetooth", "bluetooth:hub")) {
+            val pc = device(DeviceKind.PC, "clipboard").copy(address = address)
+            assertEquals(listOf(Control.Ring, Control.SendClipboard), controlsFor(pc, all))
+        }
+    }
+
+    @Test
     fun callsAppearForEveryPhoneEvenBeforeTheyAreAllowed() {
         assertEquals(listOf(Control.Calls, Control.Ring), controlsFor(device(DeviceKind.PHONE, "calls", "dialer"), all))
         assertEquals(listOf(Control.Calls, Control.Ring), controlsFor(device(DeviceKind.PHONE, "calls_off"), all))

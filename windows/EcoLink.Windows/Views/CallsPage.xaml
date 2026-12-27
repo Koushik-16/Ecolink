@@ -12,7 +12,7 @@
             <RowDefinition />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="280" />
+            <ColumnDefinition x:Name="DialColumn" Width="280" />
             <ColumnDefinition />
         </Grid.ColumnDefinitions>
         <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Phone" />
@@ -24,7 +24,7 @@
         </InfoBar>
         <StackPanel x:Name="PhonesInCall" Grid.Row="2" Grid.ColumnSpan="2" Spacing="12" />
 
-        <ScrollViewer Grid.Row="3">
+        <ScrollViewer x:Name="DialPane" Grid.Row="3">
             <StackPanel Spacing="12">
                 <Grid ColumnSpacing="4">
                     <Grid.ColumnDefinitions>
@@ -59,12 +59,14 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Grid Grid.Row="3" Grid.Column="1" RowSpacing="8">
+        <Grid x:Name="ListPane" Grid.Row="3" Grid.Column="1" RowSpacing="8">
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition />
             </Grid.RowDefinitions>
             <SelectorBar x:Name="Tabs" SelectionChanged="OnTab">
+                <SelectorBarItem x:Name="KeypadTab" Text="Keypad" Visibility="Collapsed" />
                 <SelectorBarItem x:Name="RecentTab" IsSelected="True" Text="Recent" />
                 <SelectorBarItem x:Name="FavoritesTab" Text="Favorites" />
                 <SelectorBarItem x:Name="ContactsTab" Text="Contacts" />
@@ -77,7 +79,7 @@
                 <ComboBoxItem Content="Blocked numbers" Tag="blocked numbers" />
             </ComboBox>
             <TeachingTip x:Name="SpeedTip" Title="This key has no number yet" IsLightDismissEnabled="True" Subtitle="Click a person in the list and choose the key there." Target="{x:Bind Pad}" />
-            <ListView x:Name="People" Grid.Row="1" IsItemClickEnabled="True" ItemClick="OnPerson" SelectionMode="None">
+            <ListView x:Name="People" Grid.Row="2" IsItemClickEnabled="True" ItemClick="OnPerson" SelectionMode="None">
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="local:PersonCard">
                         <StackPanel>
@@ -105,7 +107,7 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
-            <TextBlock x:Name="NoPeople" Grid.Row="1" Margin="12,24" Style="{StaticResource SecondaryText}" Visibility="Collapsed" />
+            <TextBlock x:Name="NoPeople" Grid.Row="2" Margin="12,24" Style="{StaticResource SecondaryText}" Visibility="Collapsed" />
         </Grid>
     </Grid>
 </Page>

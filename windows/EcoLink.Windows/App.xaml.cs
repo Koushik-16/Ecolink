@@ -19,7 +19,7 @@ public partial class App : Application
     private PcSound? _sound;
     private AwayLock? _awayLock;
     private PcNotifications? _notifications;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _reminders;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _reminders, _status;
     private Toasts? _toasts;
     private readonly Dictionary<Device, IDisposable> _speakers = [];
 
@@ -130,6 +130,10 @@ public partial class App : Application
         _reminders.Interval = TimeSpan.FromSeconds(15);
         _reminders.Tick += (_, _) => Hub.CallBook.Check(DateTimeOffset.Now);
         _reminders.Start();
+        _status = dispatcher.CreateTimer();
+        _status.Interval = TimeSpan.FromSeconds(2);
+        _status.Tick += (_, _) => Hub.Refresh(DateTime.Now);
+        _status.Start();
         _window.ShowApp();
         SendTo.Listen(_name + "-send", dispatcher, files => _window.SendFiles(files));
         if (_files is not null) _window.SendFiles(_files);

@@ -394,6 +394,11 @@ open class ScreensTest {
     @Test fun viewer() = picture("viewer", dark = true) { Viewer("T2 Pro 5G", null, true, true, false, {}, {}, {}, {}) }
     @Test fun quiet() = picture("devices-quiet") { Devices(listOf(phone.copy(isQuiet = true))) }
 
+    @Test fun through() = picture("devices-through") {
+        val slow = phone.copy(peer = phone.peer.copy(deviceId = "slow"), address = "bluetooth:c", through = "Study PC")
+        Devices(listOf(phone.copy(address = "relay:c", through = "Study PC"), slow, pc))
+    }
+
     @Test fun setup() = picture("setup") {
         SetupContent(
             listOf(

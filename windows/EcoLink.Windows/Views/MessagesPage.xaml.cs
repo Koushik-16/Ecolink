@@ -89,6 +89,7 @@ public sealed partial class MessagesPage : Page
     public MessagesPage()
     {
         InitializeComponent();
+        SizeChanged += (_, _) => Arrange();
         Bubbles.ItemsSource = _bubbles;
         Loaded += (_, _) =>
         {
@@ -162,8 +163,32 @@ public sealed partial class MessagesPage : Page
         UpdateChat();
     }
 
+    private const double RoomForBoth = 660;
+
+    /// <summary>Without room for both, either the conversations or the open one are shown.</summary>
+    private void Arrange()
+    {
+        var isNarrow = ActualWidth < RoomForBoth;
+        var isChat = _composing || _open is not null;
+        ListColumn.Width = isNarrow ? new GridLength(1, GridUnitType.Star) : new GridLength(300);
+        ChatColumn.Width = isNarrow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        Grid.SetColumnSpan(ListPane, isNarrow ? 2 : 1);
+        Grid.SetColumn(ChatPane, isNarrow ? 0 : 1);
+        Grid.SetColumnSpan(ChatPane, isNarrow ? 2 : 1);
+        ListPane.Visibility = DevicesPage.If(!isNarrow || !isChat);
+        ChatPane.Visibility = DevicesPage.If(!isNarrow || isChat);
+        BackToList.Visibility = DevicesPage.If(isNarrow && isChat);
+    }
+
+    private void OnBackToList(object sender, RoutedEventArgs e)
+    {
+        Show(null);
+        List.SelectedItem = null;
+    }
+
     private void UpdateChat()
     {
+        Arrange();
         var phone = _open?.Device ?? _new?.Phone;
         ChatHeader.Visibility = _composing ? Visibility.Collapsed : Visibility.Visible;
         NewHeader.Visibility = _composing ? Visibility.Visible : Visibility.Collapsed;

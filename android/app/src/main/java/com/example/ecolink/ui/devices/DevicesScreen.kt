@@ -554,7 +554,9 @@ private fun Notice(@StringRes title: Int, @StringRes text: Int, @StringRes butto
 internal fun ConnectionLine(device: LinkedDevice) {
     val works = device.isConnected && !device.isQuiet
     // Changes every few seconds. On one line, so that the page does not jump.
-    val showsLatency = works && !device.isPaused && !device.isOverBluetooth && device.latencyMs != null
+    val through = device.through
+    val showsLatency =
+        works && !device.isPaused && !device.isOverBluetooth && through == null && device.latencyMs != null
     val size = MaterialTheme.typography.bodyMedium.fontSize
     val color =
         if (works) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -565,7 +567,12 @@ internal fun ConnectionLine(device: LinkedDevice) {
                 device.isPaused -> stringResource(R.string.devices_paused)
                 !device.isConnected -> stringResource(R.string.devices_offline)
                 device.isQuiet -> stringResource(R.string.devices_quiet)
+                device.isOverBluetooth && through != null ->
+                    stringResource(R.string.devices_connected_through_bluetooth, through)
                 device.isOverBluetooth -> stringResource(R.string.devices_connected_bluetooth)
+                through != null && device.latencyMs != null ->
+                    stringResource(R.string.devices_connected_through_latency, through, device.latencyMs)
+                through != null -> stringResource(R.string.devices_connected_through, through)
                 device.latencyMs == null -> stringResource(R.string.devices_connected)
                 else -> stringResource(R.string.devices_connected_latency, device.latencyMs)
             },

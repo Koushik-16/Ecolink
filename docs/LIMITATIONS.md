@@ -2,10 +2,16 @@
 
 ## In general
 
-- Version 0.2.0 does not connect to 0.1.0, because it accepts only the post-quantum key exchange. Update every device.
+- Versions from 0.2.0 on do not connect to 0.1.0, because they accept only the post-quantum key exchange. Update every device.
 - One PC and several Android devices per group. A second PC is refused.
 - Everything happens in the local network or over Bluetooth. There is no connection over the internet.
 - Networks that separate their devices, such as guest or hotel Wi-Fi, allow no connection.
+  Some phones also separate the guests of their hotspot from each other. EcoLink then connects them through the device
+  with the hotspot.
+- Two networks need a device that is in both. A PC can stay on the Wi-Fi while its own hotspot is on. Many phones turn
+  their Wi-Fi off for the hotspot; then only a device that is paired in the Bluetooth settings can bridge the gap, with the
+  limits of Bluetooth. At most two devices pass a connection on, and at most one step is Bluetooth.
+- Passing a connection on needs version 0.2.1 on all devices involved, and uses some battery on the one in between.
 - A device that is switched off cannot be reached. Neither can an app that was force-stopped in the Android settings.
 - Some brands stop apps when the screen is off. EcoLink then needs the exception from battery optimisation, and
   sometimes a further switch of the brand. **Stay connected when locked** uses more battery.

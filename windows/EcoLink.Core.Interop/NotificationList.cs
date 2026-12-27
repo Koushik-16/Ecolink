@@ -26,7 +26,7 @@ public sealed class NotificationList
         _hub = hub;
         _muted = JsonSerializer.Deserialize<HashSet<string>>(hub.GetSetting(MutedSetting) ?? "[]") ?? [];
         // A device sends its current notifications after connecting.
-        hub.Connected += Forget;
+        hub.Joined += Forget;
         hub.Removed += Forget;
         hub.MessageReceived += OnMessage;
         hub.PermissionChanged += (device, permission) =>

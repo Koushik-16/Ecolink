@@ -59,8 +59,9 @@ class ActivityLog @Inject constructor(private val database: Database, store: Dev
             }
             is NodeEvent.PeerRemoved -> add(ActivityKind.UNPAIRED, event.deviceId)
             is NodeEvent.SessionUp -> {
-                connectedSince[event.deviceId] = SystemClock.elapsedRealtime()
-                add(ActivityKind.CONNECTED, event.deviceId)
+                // Otherwise it was connected before, and only the way has changed.
+                val before = connectedSince.putIfAbsent(event.deviceId, SystemClock.elapsedRealtime())
+                if (before == null) add(ActivityKind.CONNECTED, event.deviceId)
             }
             is NodeEvent.SessionDown -> {
                 val since = connectedSince.remove(event.deviceId) ?: SystemClock.elapsedRealtime()

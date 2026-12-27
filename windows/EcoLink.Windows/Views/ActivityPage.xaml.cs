@@ -46,9 +46,14 @@ public sealed partial class ActivityPage : Page
         Loaded += (_, _) =>
         {
             _hub.LogChanged += Reload;
+            _hub.DayChanged += Reload;
             Reload();
         };
-        Unloaded += (_, _) => _hub.LogChanged -= Reload;
+        Unloaded += (_, _) =>
+        {
+            _hub.LogChanged -= Reload;
+            _hub.DayChanged -= Reload;
+        };
     }
 
     /// <summary>Many events can come at once, for example when a folder is synchronised.</summary>

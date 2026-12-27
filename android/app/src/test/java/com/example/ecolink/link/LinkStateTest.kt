@@ -57,12 +57,33 @@ class LinkStateTest {
     }
 
     @Test
+    fun `a new way keeps the status and names the device in between`() {
+        val tablet = desk.copy(deviceId = "id-tab", name = "Tab", kind = DeviceKind.TABLET)
+        val status = DeviceStatus(
+            80u, false, 0u, 0u, "", emptyList(), "wifi", 3u, null, "", null, false, false, emptyList(),
+        )
+        val direct = connected.after(NodeEvent.Paired(tablet))
+            .after(NodeEvent.SessionUp("id-tab", "192.168.1.6:47800", listOf("files")))
+            .after(NodeEvent.Status("id-tab", status))
+        val through = direct.after(NodeEvent.SessionUp("id-tab", "relay:id-desk", listOf("files")))
+        val device = through.devices.last()
+        assertEquals("Desk", device.through)
+        assertEquals(status, device.status)
+        assertFalse(device.isOverBluetooth)
+        assertNull(direct.devices.last().through)
+        val slow = through.after(NodeEvent.SessionUp("id-tab", "bluetooth:id-desk", listOf("files"))).devices.last()
+        assertEquals("Desk", slow.through)
+        assertTrue(slow.isOverBluetooth)
+    }
+
+    @Test
     fun `battery status lasts as long as the connection`() {
         val status = DeviceStatus(80u, true, 1u, 2u, "", emptyList(), "wifi", 3u, null, "normal", 50u, false, false, emptyList())
         val known = connected.after(NodeEvent.Status("id-desk", status))
         assertEquals(status, known.devices.single().status)
         assertNull(paired.after(NodeEvent.Status("id-desk", status)).devices.single().status)
-        val again = known.after(NodeEvent.SessionUp("id-desk", "192.168.1.6:47800", emptyList()))
+        val again = known.after(NodeEvent.SessionDown("id-desk", DisconnectReason.LOST))
+            .after(NodeEvent.SessionUp("id-desk", "192.168.1.6:47800", emptyList()))
         assertNull(again.devices.single().status)
     }
 

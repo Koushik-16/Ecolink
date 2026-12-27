@@ -2,6 +2,7 @@ package com.example.ecolink
 
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -61,8 +62,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Otherwise Wi-Fi sleeps between packets, which delays each one by up to a fifth of a second. */
+    private val fastWifi by lazy {
+        getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "EcoLink open")
+            .apply { setReferenceCounted(false) }
+    }
+
+    override fun onStop() {
+        fastWifi.release()
+        super.onStop()
+    }
+
     override fun onStart() {
         super.onStart()
+        fastWifi.acquire()
         // The local network permission can be withdrawn at any time.
         ready = preferences.getBoolean(SETUP_DONE, false) && canUseLocalNetwork()
         if (ready) LinkService.start(this)

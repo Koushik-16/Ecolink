@@ -16,7 +16,7 @@ with a post-quantum key exchange (ML-KEM). When there is no common Wi-Fi, calls,
 
 *The pictures come from the automatic screen tests and show invented names and numbers.*
 
-> **Status: 0.2.0, an early version.** Much of it is tested, some of it only by automatic tests. See
+> **Status: 0.2.1, an early version.** Much of it is tested, some of it only by automatic tests. See
 > [what has been tested](docs/FEATURES.md#what-has-been-tested) and the [limitations](docs/LIMITATIONS.md).
 
 ## Download
@@ -24,14 +24,16 @@ with a post-quantum key exchange (ML-KEM). When there is no common Wi-Fi, calls,
 | System | File | Needs |
 | --- | --- | --- |
 | Android | [`releases/EcoLink-0.2.1-android.apk`](releases/EcoLink-0.2.1-android.apk) | Android 15 or later, 64-bit ARM |
-| Windows | [`releases/EcoLink-0.2.0-win-x64.exe`](releases/EcoLink-0.2.0-win-x64.exe) | Windows 11, x64 |
+| Windows | [`releases/EcoLink-0.2.1-win-x64.exe`](releases/EcoLink-0.2.1-win-x64.exe) | Windows 11, x64 |
 
 Compare the files with [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). How to install them, and which warnings
 to expect: [releases/README.md](releases/README.md).
 
 ## Start
 
-1. Install EcoLink on the PC and on the phone or tablet, both in the same network.
+1. Install EcoLink on the PC and on the phone or tablet, both in the same Wi-Fi.
+   No Wi-Fi around? Turn on the hotspot of any one device and join it with the others.
+   Some devices on the Wi-Fi and some on a hotspot also works, if one device reaches both.
 2. On one device choose **Add device**; it shows a QR code. Scan it with the other one.
 3. Open a device in the app to see everything the two can do with each other.
 

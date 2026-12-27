@@ -37,6 +37,10 @@
     <string name="devices_scan">Scan a QR code</string>
     <string name="devices_show">Show my QR code</string>
     <string name="devices_connected">Connected</string>
+    <!-- The name of the device that passes the connection on -->
+    <string name="devices_connected_through">Connected through %1$s</string>
+    <string name="devices_connected_through_bluetooth">Connected through %1$s over Bluetooth</string>
+    <string name="devices_connected_through_latency">Connected through %1$s · %2$d\u00A0ms</string>
     <string name="devices_connected_bluetooth">Connected over Bluetooth</string>
     <string name="devices_connected_latency">Connected · %d\u00A0ms</string>
     <string name="devices_battery">Battery %d%%</string>

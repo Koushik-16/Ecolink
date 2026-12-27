@@ -25,6 +25,7 @@ public sealed partial class Conversation(Device device, SmsThread thread) : Obse
     [NotifyPropertyChangedFor(nameof(Unread), nameof(HasUnread))]
     internal partial long SeenAtMs { get; set; }
     public string Time => Format.Time(Thread.AtMs);
+    internal void ShowNewDay() => OnPropertyChanged(nameof(Time));
     /// <summary>Group messages are MMS, which other apps cannot send.</summary>
     public string? Number => Thread.Numbers is [var number] ? number : null;
 
@@ -54,6 +55,10 @@ public sealed class MessageList
         _hub = hub;
         hub.Removed += Forget;
         hub.MessageReceived += OnMessage;
+        hub.DayChanged += () =>
+        {
+            foreach (var conversation in Conversations) conversation.ShowNewDay();
+        };
     }
 
     /// <summary>Of all phones, newest first.</summary>
