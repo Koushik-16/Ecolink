@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use quinn::{Connection, ConnectionError, Endpoint, EndpointConfig, Incoming, RecvStream, SendStream, VarInt};
 use tokio::runtime::{Handle, Runtime};
-use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, Semaphore, mpsc as queue, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, Semaphore, mpsc as queue, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -37,6 +37,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const GREETING_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long the direct way is tried alone, before another device helps out.
 const HEAD_START: Duration = Duration::from_secs(1);
+/// How long the messages of a new session wait for those of the old one. A way that
+/// still works needs only a few round trips.
+const ORDER_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long an old session may take to deliver its last messages.
+const HANDOVER: Duration = Duration::from_secs(2);
 /// For a greeting, while others have to wait for it.
 const GATE_TIMEOUT: Duration = Duration::from_secs(5);
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
@@ -215,6 +220,7 @@ impl Node {
             event_thread,
             attempts: AtomicU64::new(1),
             gates: Mutex::default(),
+            helped: Mutex::default(),
             tasks: runtime.handle().clone(),
             peers: Mutex::new(peers.into_iter().map(|p| (p.device_id.clone(), p)).collect()),
             sessions: Mutex::default(),
@@ -389,13 +395,15 @@ impl Node {
         if prost::Message::encoded_len(&message) + 64 > wire::MAX_LARGE_FRAME {
             return Err(CoreError::TooLarge);
         }
-        let connection = self.inner.connection(&device_id)?;
+        let mut connection = self.inner.connection(&device_id)?;
+        let inner = self.inner.clone();
         self.spawn(async move {
-            let Ok((mut send, _receive)) = connection.open_bi().await else { return };
             let header = proto::StreamHeader { content: Some(Content::Message(message)) };
-            if wire::send_frame(&mut send, &header).await.is_ok() {
-                let _ = send.finish();
-                let _ = send.stopped().await;
+            while send_large(&connection, &header).await.is_none() && inner.was_replaced(&device_id, &connection) {
+                // Once more over the new way.
+                let next = timeout(HANDOVER, inner.next_connection(&device_id, &connection)).await;
+                let Ok(Some(next)) = next else { return };
+                connection = next;
             }
         })
     }
@@ -572,10 +580,19 @@ impl Node {
 
     fn ask(&self, device_id: &str, request: Request) -> Result<Response, CoreError> {
         let connection = self.inner.connection(device_id)?;
+        let (inner, id) = (self.inner.clone(), device_id.to_owned());
+        // Everything else only reads, so it can be asked again.
+        let is_final = matches!(request, Request::Delete(_) | Request::Fetch(_));
         self.run(async move {
-            timeout(ANSWER_TIMEOUT, browse::ask(connection, request))
-                .await
-                .unwrap_or(Err(CoreError::ConnectionLost))
+            let answer = async {
+                let answer = browse::ask(connection.clone(), request.clone()).await;
+                if answer != Err(CoreError::ConnectionLost) || is_final || !inner.was_replaced(&id, &connection) {
+                    return answer;
+                }
+                let next = inner.next_connection(&id, &connection).await.ok_or(CoreError::ConnectionLost)?;
+                browse::ask(next, request).await
+            };
+            timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(CoreError::ConnectionLost))
         })?
     }
 }
@@ -613,6 +630,8 @@ pub(crate) struct Inner {
     event_thread: ThreadId,
     attempts: AtomicU64,
     gates: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// Devices for which a way through others is being tried.
+    pub(crate) helped: Mutex<HashSet<String>>,
     pub(crate) tasks: Handle,
     // Lock order: peers, then sessions, then links or paused. Events are sent unlocked.
     pub(crate) peers: Mutex<HashMap<String, PeerRecord>>,
@@ -648,6 +667,12 @@ pub(crate) struct Session {
     /// Another address at which the device was seen, and when the ways were compared.
     other_address: Option<SocketAddr>,
     compared: Instant,
+    /// Tells the task of the session that a newer one has taken over.
+    retire: oneshot::Sender<()>,
+    /// Ends when everything the device sent on this session was read.
+    all_read: oneshot::Receiver<()>,
+    /// The same of older sessions: their messages come first.
+    before: Arc<Mutex<Vec<oneshot::Receiver<()>>>>,
 }
 
 impl Session {
@@ -679,17 +704,18 @@ pub(crate) struct Established {
     gate: Option<OwnedMutexGuard<()>>,
 }
 
-/// See `Hello.attempt`.
-#[derive(Clone, Copy)]
+/// See `Hello.attempt`. Sorted by age.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Attempt {
     number: u64,
-    is_own: bool,
+    /// Decides between equal numbers, on both sides in the same way.
+    by_higher_id: bool,
 }
 
 impl Attempt {
-    /// Both sides decide in the same way, whatever becomes ready first on each.
+    /// Version 0.2.0 does not number its sessions. Then the later one counts.
     fn is_older_than(self, other: Self) -> bool {
-        self.is_own == other.is_own && self.number != 0 && self.number < other.number
+        self.number != 0 && other.number != 0 && self < other
     }
 }
 
@@ -735,8 +761,9 @@ impl Drop for Registered<'_> {
 enum Registration {
     Done,
     NotPaired,
-    /// Another session is better.
-    NotNeeded,
+    /// There is a newer session already. The other side may still send on this one,
+    /// until it has the newer one too.
+    Late,
     /// The user has just disconnected the device.
     Paused,
 }
@@ -895,8 +922,17 @@ impl Inner {
         lock(&self.gates).entry(id.to_owned()).or_default().clone()
     }
 
-    fn next_attempt(&self) -> Attempt {
-        Attempt { number: self.attempts.fetch_add(1, Ordering::Relaxed), is_own: true }
+    fn next_attempt(&self, id: &str) -> Attempt {
+        let number = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
+        Attempt { number, by_higher_id: self.id.as_str() > id }
+    }
+
+    /// The device `id` has opened a session.
+    fn attempt_of(&self, id: &str, number: u64) -> Attempt {
+        // A mistake or bad will must not use up the numbers.
+        let number = number.min(u64::MAX / 2);
+        self.attempts.fetch_max(number, Ordering::SeqCst);
+        Attempt { number, by_higher_id: id > self.id.as_str() }
     }
 
     fn hello(&self, attempt: u64) -> proto::Hello {
@@ -999,7 +1035,7 @@ impl Inner {
                 return None;
             }
         }
-        let attempt = Attempt { number, is_own: false };
+        let attempt = self.attempt_of(&id, number);
         Some(Established { device_id: id, connection, send, receive, features, started, attempt, gate: None })
     }
 
@@ -1102,7 +1138,9 @@ impl Inner {
             scanner_public: self.identity.sign_public,
             shower_public: offer.sign_public,
         };
-        let attempt = self.next_attempt();
+        let id = device_id(&offer.sign_public);
+        let gate = self.gate(&id).lock_owned().await;
+        let attempt = self.next_attempt(&id);
         let request = proto::PairRequest {
             hello: Some(self.hello(attempt.number)),
             kx_public_key: self.identity.kx_public.to_vec(),
@@ -1140,7 +1178,7 @@ impl Inner {
             features: hello.features,
             started: hello.started,
             attempt,
-            gate: None,
+            gate: Some(gate),
         };
         Ok((peer, session))
     }
@@ -1184,7 +1222,7 @@ impl Inner {
 
     async fn keep_linked(self: Arc<Self>, id: String, first: Option<Established>, found: Arc<Notify>) {
         if let Some(session) = first {
-            self.run_session(session).await;
+            self.run_apart(session).await;
         }
         let mut session_change = self.session_change.subscribe();
         let mut network_change = self.network_change.subscribe();
@@ -1216,7 +1254,7 @@ impl Inner {
                 Ok(Ok(session)) => {
                     let started = Instant::now();
                     tokio::select! {
-                        () = self.run_session(session) => {}
+                        () = self.run_apart(session) => {}
                         () = self.look_for_faster(&id, &found) => {}
                     }
                     if started.elapsed() >= STABLE_SESSION {
@@ -1278,7 +1316,7 @@ impl Inner {
             connection.close(CLOSE_SHUTDOWN, b"");
             return Err(DialError::Failed);
         }
-        let attempt = self.next_attempt();
+        let attempt = self.next_attempt(&peer.device_id);
         let greeting = async {
             wire::send(&mut send, Body::Hello(self.hello(attempt.number))).await.ok()?;
             match wire::receive(&mut receive).await.ok()? {
@@ -1356,16 +1394,26 @@ impl Inner {
                 session.compared = Instant::now();
                 (address, session.connection.clone())
             };
-            if let Ok(Some(session)) = timeout(GREETING_TIMEOUT, self.faster(&peer, address, &connection)).await {
-                let inner = self.clone();
-                // Ends the old session as soon as the new one is ready.
-                self.tasks.spawn(async move { inner.run_session(session).await });
-                let mut change = self.session_change.subscribe();
-                while self.direct_connection(id).is_some_and(|c| c.stable_id() == connection.stable_id()) {
-                    if change.changed().await.is_err() {
-                        break;
-                    }
+            let mut change = self.session_change.subscribe();
+            let (inner, current) = (self.clone(), connection.clone());
+            // Of its own, because a greeting must not stop half way: the other side may
+            // already use the new session.
+            let mut trial = self.tasks.spawn(async move {
+                if let Some(session) = inner.faster(&peer, address, &current).await {
+                    inner.run_session(session).await;
                 }
+            });
+            let is_same = || self.direct_connection(id).is_some_and(|c| c.stable_id() == connection.stable_id());
+            while is_same() {
+                tokio::select! {
+                    // It was not faster.
+                    _ = &mut trial => break,
+                    changed = change.changed() => if changed.is_err() {
+                        return;
+                    },
+                }
+            }
+            if !is_same() {
                 return;
             }
         }
@@ -1375,21 +1423,24 @@ impl Inner {
     async fn faster(&self, peer: &PeerRecord, address: SocketAddr, current: &Connection) -> Option<Established> {
         let key = peer.sign_key().ok()?;
         let connection = self.connect_any(&[address], key).await?;
-        let (mut send, mut receive) = connection.open_bi().await.ok()?;
-        let (mut new, mut old) = (Duration::MAX, Duration::MAX);
-        for _ in 0..PROBES {
-            // In turns, so that both see the same traffic.
-            let started = Instant::now();
-            wire::send(&mut send, Body::Probe(proto::Probe {})).await.ok()?;
-            // Version 0.2.0 closes the connection instead.
-            let Ok(Some(Body::Probe(_))) = wire::receive(&mut receive).await else { return None };
-            new = new.min(started.elapsed());
-            old = old.min(round_trip(current).await?);
-        }
-        if !relay::is_faster(new, old) {
+        let measured = timeout(GATE_TIMEOUT, async {
+            let (mut send, mut receive) = connection.open_bi().await.ok()?;
+            let (mut new, mut old) = (Duration::MAX, Duration::MAX);
+            for _ in 0..PROBES {
+                // In turns, so that both see the same traffic.
+                let started = Instant::now();
+                wire::send(&mut send, Body::Probe(proto::Probe {})).await.ok()?;
+                // Version 0.2.0 closes the connection instead.
+                let Ok(Some(Body::Probe(_))) = wire::receive(&mut receive).await else { return None };
+                new = new.min(started.elapsed());
+                old = old.min(round_trip(current).await?);
+            }
+            relay::is_faster(new, old).then_some((send, receive))
+        });
+        let Some((send, receive)) = measured.await.ok().flatten() else {
             connection.close(CLOSE_SHUTDOWN, b"");
             return None;
-        }
+        };
         self.greet_on(peer, connection, send, receive).await.ok()
     }
 
@@ -1421,6 +1472,13 @@ impl Inner {
         Some(())
     }
 
+    /// Runs a session in a task of its own. When the caller gives up, for example because
+    /// the user pairs again, the session goes on until a newer one takes over.
+    async fn run_apart(self: &Arc<Self>, session: Established) {
+        let inner = self.clone();
+        let _ = self.tasks.spawn(async move { inner.run_session(session).await }).await;
+    }
+
     pub(crate) async fn run_session(self: &Arc<Self>, session: Established) {
         let Established { device_id: id, connection, mut send, mut receive, mut features, started, attempt, gate } = session;
         let remote = connection.remote_address();
@@ -1438,6 +1496,10 @@ impl Inner {
             },
             features,
         };
+        let (retire, mut retired) = oneshot::channel();
+        let (reading, all_read) = oneshot::channel::<()>();
+        let mut reading = Some(reading);
+        let before = Arc::<Mutex<Vec<oneshot::Receiver<()>>>>::default();
         let session = Session {
             connection: connection.clone(),
             outbox,
@@ -1448,12 +1510,25 @@ impl Inner {
             rtts: VecDeque::new(),
             other_address: None,
             compared: Instant::now(),
+            retire,
+            all_read,
+            before: before.clone(),
         };
         match self.register(&id, session, up) {
             Registration::Done => {}
             Registration::NotPaired => return connection.close(CLOSE_NOT_PAIRED, b""),
             Registration::Paused => return connection.close(CLOSE_PAUSED, b""),
-            Registration::NotNeeded => return connection.close(CLOSE_SHUTDOWN, b""),
+            Registration::Late => {
+                drop(gate);
+                let read = async {
+                    while let Ok(message) = wire::receive(&mut receive).await {
+                        self.handle(&id, &connection, message);
+                    }
+                };
+                let _ = timeout(HANDOVER, read).await;
+                drop(reading);
+                return connection.close(CLOSE_REPLACED, b"");
+            }
         }
         let mut registered = Registered {
             inner: self,
@@ -1469,34 +1544,17 @@ impl Inner {
         // Messages from newer versions are read and ignored.
         let ended = async {
             while let Ok(message) = wire::receive(&mut receive).await {
-                match message {
-                    Some(Body::Status(mut status)) => {
-                        status.battery_percent = status.battery_percent.map(|p| p.min(100));
-                        status.headphones = clean_text(&status.headphones);
-                        if on_radio {
-                            without_live(&mut status.features);
-                        }
-                        self.emit(NodeEvent::Status { device_id: id.clone(), status });
-                    }
-                    Some(Body::App(proto::AppMessage { feature_message: Some(message) })) => {
-                        self.emit(NodeEvent::Message { device_id: id.clone(), message });
-                    }
-                    Some(Body::Stream(proto::StreamControl { kind, stream_action: Some(action) })) => {
-                        if let Some(kind) = StreamKind::from_proto(kind) {
-                            self.emit(NodeEvent::StreamControl { device_id: id.clone(), kind, action });
-                        }
-                    }
-                    Some(Body::Introduction(other)) => self.meet(&id, other),
-                    Some(Body::PeerAddress(seen)) => self.seen_at(&id, &seen),
-                    Some(Body::Reaches(list)) => self.keep_reaches(&id, &connection, list.devices),
-                    Some(Body::Introduced(done)) => self.introduced(&id, done.device_id),
-                    Some(Body::WakeSecret(shared)) => self.keep_wake_secret(&id, shared.secret),
-                    Some(Body::WakeUp(_)) => self.emit(NodeEvent::WakeUp { device_id: id.clone() }),
-                    _ => {}
+                let older = std::mem::take(&mut *lock(&before));
+                for all_read in older {
+                    let _ = timeout(ORDER_TIMEOUT, all_read).await;
                 }
+                self.handle(&id, &connection, message);
             }
         };
         tokio::pin!(ended);
+        let mut is_finished = false;
+        let deadline = sleep(HANDOVER);
+        tokio::pin!(deadline);
         let mut latency = tokio::time::interval(LATENCY_INTERVAL);
         let mut heard = 0;
         let mut status = self.status.subscribe();
@@ -1509,7 +1567,37 @@ impl Inner {
         self.tasks.spawn(self.clone().accept_datagrams(connection.clone()));
         loop {
             tokio::select! {
-                () = &mut ended => break,
+                () = &mut ended, if !is_finished => {
+                    drop(reading.take());
+                    if connection.close_reason().is_some() {
+                        break;
+                    }
+                    // The other side already uses a newer session, which is on its way here.
+                    is_finished = true;
+                    deadline.as_mut().reset(tokio::time::Instant::now() + HANDOVER);
+                }
+                () = &mut deadline, if is_finished => break,
+                _ = connection.closed(), if is_finished => break,
+                _ = &mut retired => {
+                    // The other side does the same. Nothing that was sent gets lost.
+                    let write = async {
+                        while let Some(message) = outgoing.recv().await {
+                            if wire::send(&mut send, message).await.is_err() {
+                                return;
+                            }
+                        }
+                        let _ = send.finish();
+                        let _ = send.stopped().await;
+                    };
+                    let read = async {
+                        if !is_finished {
+                            ended.await;
+                        }
+                        drop(reading.take());
+                    };
+                    let _ = timeout(HANDOVER, async { tokio::join!(write, read) }).await;
+                    return connection.close(CLOSE_REPLACED, b"");
+                }
                 Some(message) = outgoing.recv() => {
                     if wire::send(&mut send, message).await.is_err() {
                         break;
@@ -1574,6 +1662,40 @@ impl Inner {
         }
     }
 
+    /// A message on the control stream. Those from newer versions are ignored.
+    fn handle(self: &Arc<Self>, id: &str, connection: &Connection, message: Option<Body>) {
+        // An older session may still be read shortly after the user has disconnected the device.
+        if !self.is_welcome(id) {
+            return;
+        }
+        let device_id = id.to_owned();
+        match message {
+            Some(Body::Status(mut status)) => {
+                status.battery_percent = status.battery_percent.map(|p| p.min(100));
+                status.headphones = clean_text(&status.headphones);
+                if is_radio(connection.remote_address().ip()) {
+                    without_live(&mut status.features);
+                }
+                self.emit(NodeEvent::Status { device_id, status });
+            }
+            Some(Body::App(proto::AppMessage { feature_message: Some(message) })) => {
+                self.emit(NodeEvent::Message { device_id, message });
+            }
+            Some(Body::Stream(proto::StreamControl { kind, stream_action: Some(action) })) => {
+                if let Some(kind) = StreamKind::from_proto(kind) {
+                    self.emit(NodeEvent::StreamControl { device_id, kind, action });
+                }
+            }
+            Some(Body::Introduction(other)) => self.meet(id, other),
+            Some(Body::PeerAddress(seen)) => self.seen_at(id, &seen),
+            Some(Body::Reaches(list)) => self.keep_reaches(id, connection, list.devices),
+            Some(Body::Introduced(done)) => self.introduced(id, done.device_id),
+            Some(Body::WakeSecret(shared)) => self.keep_wake_secret(id, shared.secret),
+            Some(Body::WakeUp(_)) => self.emit(NodeEvent::WakeUp { device_id }),
+            _ => {}
+        }
+    }
+
     /// Serves the streams another device opens for files, folders and live media.
     async fn accept_streams(self: Arc<Self>, id: String, connection: Connection) {
         while let Ok((send, mut receive)) = connection.accept_bi().await {
@@ -1581,6 +1703,9 @@ impl Inner {
             self.tasks.spawn(async move {
                 let header = wire::receive_frame::<proto::StreamHeader>(&mut receive, wire::MAX_LARGE_FRAME);
                 let Ok(header) = header.await else { return };
+                if !inner.is_welcome(&id) {
+                    return;
+                }
                 match header.content {
                     Some(Content::File(offer)) => {
                         transfer::receive_file(inner, id, offer, send, receive).await;
@@ -1637,30 +1762,49 @@ impl Inner {
     fn register(&self, id: &str, session: Session, up: NodeEvent) -> Registration {
         let old = {
             let peers = lock(&self.peers);
-            let Some(peer) = peers.get(id) else { return Registration::NotPaired };
-            let address = session.connection.remote_address().ip();
+            if !peers.contains_key(id) {
+                return Registration::NotPaired;
+            }
+            let started = session.started;
             let mut sessions = lock(&self.sessions);
             // Under this lock, so that `set_paused` cannot miss the new session.
             if self.is_paused(id) {
                 return Registration::Paused;
             }
-            if let Some(current) = sessions.get(id) {
-                let used = current.connection.remote_address().ip();
-                // Only the side that connects judges the way: the other one may not
-                // have noticed yet that its session over the network is dead.
-                let has_better = self.is_dialer(peer)
-                    && (is_virtual(address) && !is_virtual(used) || is_radio(address) && !is_radio(used));
-                let is_late = current.started == session.started && session.attempt.is_older_than(current.attempt);
-                if has_better || is_late {
-                    return Registration::NotNeeded;
+            // Both sides have to decide in the same way, or both sessions would end.
+            // Whether a way is needed was judged before the greeting.
+            if let Some(current) = sessions.get(id)
+                && current.started == started
+                && session.attempt.is_older_than(current.attempt)
+            {
+                lock(&current.before).push(session.all_read);
+                return Registration::Late;
+            }
+            let before = session.before.clone();
+            match sessions.insert(id.to_owned(), session) {
+                Some(old) if old.started != 0 && started != 0 && old.started != started => {
+                    // Not only another way: the app at the other end knows nothing any more.
+                    let reason = DisconnectReason::Lost;
+                    self.emit(NodeEvent::SessionDown { device_id: id.to_owned(), reason });
+                    self.emit(up);
+                    Some(Err(old))
+                }
+                Some(old) => {
+                    self.emit(up);
+                    lock(&before).push(old.all_read);
+                    // The task of the old session sends the rest of the outbox.
+                    Some(Ok(old.retire))
+                }
+                None => {
+                    self.emit(up);
+                    None
                 }
             }
-            let old = sessions.insert(id.to_owned(), session);
-            self.emit(up);
-            old
         };
-        if let Some(old) = old {
-            old.connection.close(CLOSE_REPLACED, b"");
+        match old {
+            Some(Ok(retire)) => drop(retire.send(())),
+            Some(Err(restarted)) => restarted.connection.close(CLOSE_SHUTDOWN, b""),
+            None => {}
         }
         self.session_change.send_replace(());
         Registration::Done
@@ -1753,6 +1897,11 @@ impl Inner {
             peer.clone()
         };
         self.emit(NodeEvent::PeerUpdated { peer: updated });
+    }
+
+    /// Paired, and not disconnected by the user.
+    fn is_welcome(&self, id: &str) -> bool {
+        lock(&self.peers).contains_key(id) && !self.is_paused(id)
     }
 
     pub(crate) fn is_paused(&self, id: &str) -> bool {
@@ -1858,6 +2007,15 @@ fn new_peer(key: [u8; 32], hello: &proto::Hello, kx_public_key: Vec<u8>, address
     peer
 }
 
+/// `None` if it may not have arrived.
+async fn send_large(connection: &Connection, header: &proto::StreamHeader) -> Option<()> {
+    let (mut send, _receive) = connection.open_bi().await.ok()?;
+    wire::send_frame(&mut send, header).await.ok()?;
+    send.finish().ok()?;
+    send.stopped().await.ok()?;
+    Some(())
+}
+
 /// Every version ends a stream without content at once.
 async fn round_trip(connection: &Connection) -> Option<Duration> {
     let started = Instant::now();
@@ -1933,11 +2091,15 @@ mod tests {
 
     #[test]
     fn both_sides_keep_the_same_of_two_sessions() {
-        let (first, second) = (Attempt { number: 1, is_own: true }, Attempt { number: 2, is_own: true });
-        assert!(first.is_older_than(second) && !second.is_older_than(first));
-        // Sessions opened from different sides, or by 0.2.0, have no common order.
-        assert!(!first.is_older_than(Attempt { number: 2, is_own: false }));
-        assert!(!Attempt { number: 0, is_own: false }.is_older_than(Attempt { number: 2, is_own: false }));
+        let attempt = |number, by_higher_id| Attempt { number, by_higher_id };
+        assert!(attempt(1, true).is_older_than(attempt(2, false)));
+        assert!(!attempt(2, false).is_older_than(attempt(1, true)));
+        // Opened by both at the same time: one of them is older, never both or none.
+        assert!(attempt(5, false).is_older_than(attempt(5, true)));
+        assert!(!attempt(5, true).is_older_than(attempt(5, false)));
+        // Version 0.2.0 does not number them.
+        assert!(!attempt(0, false).is_older_than(attempt(2, true)));
+        assert!(!attempt(2, true).is_older_than(attempt(0, false)));
     }
 
     #[test]

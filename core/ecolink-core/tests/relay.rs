@@ -196,8 +196,8 @@ fn a_pc_in_between_helps_until_the_direct_way_works() {
 
 #[test]
 fn a_second_device_in_between_is_possible() {
-    // Phones on the hotspots of a PC and of a tablet, which are both on the Wi-Fi.
-    let all = network(&[Pc, Tablet, Phone, Phone], &[(0, 1), (0, 2), (1, 3)]);
+    // Phones on the hotspots of two tablets, which are both on the Wi-Fi.
+    let all = network(&[Tablet, Tablet, Phone, Phone], &[(0, 1), (0, 2), (1, 3)]);
     for one in 0..all.len() {
         for other in one + 1..all.len() {
             let is_direct = [(0, 1), (0, 2), (1, 3)].contains(&(one, other));
@@ -254,13 +254,115 @@ fn a_live_stream_goes_on_when_the_way_changes() {
         from.wait_way(to, |way| way.starts_with("127.0.0.1:"));
         std::thread::sleep(Duration::from_secs(2));
         stopped.store(true, Ordering::Relaxed);
+        let started = Instant::now();
         let numbers = received.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1), "the end came late");
         assert!(numbers.len() > 200, "only {} frames", numbers.len());
         assert!(numbers.last().unwrap() - numbers[0] > 300, "the picture stopped");
     });
     while let Ok(event) = to.events.try_recv() {
         assert!(!matches!(event, NodeEvent::StreamStarted { .. }), "a second stream");
     }
+}
+
+fn text(text: String) -> FeatureMessage {
+    FeatureMessage::Clipboard(ClipboardItem { text, ..Default::default() })
+}
+
+#[test]
+fn no_message_is_lost_or_overtaken_when_the_way_changes() {
+    let all = network(&[Tablet, Phone, Phone], &[(0, 1), (0, 2)]);
+    let (from, to) = (&all[1], &all[2]);
+    from.wait_way(to, |way| way.starts_with("relay:"));
+    const COUNT: usize = 1500;
+    let (sender, scanner, shower) = (&from.node, &from.node, &to.node);
+    let id = to.id();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            for number in 0..COUNT {
+                sender.send(id.clone(), text(number.to_string())).expect("connected all the time");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        scope.spawn(move || {
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(250));
+                scanner.pair(shower.show_code(60_000).unwrap().text).unwrap();
+            }
+        });
+        for number in 0..COUNT {
+            let received = to.wait("message", |e| match e {
+                NodeEvent::SessionDown { device_id, .. } if device_id == from.id() => panic!("disconnected"),
+                NodeEvent::Message { message, .. } => Some(message),
+                _ => None,
+            });
+            assert!(received == text(number.to_string()), "message {number} is missing");
+        }
+    });
+}
+
+#[test]
+fn a_disconnected_device_is_not_heard_while_the_way_changes() {
+    let all = network(&[Tablet, Phone, Phone], &[(0, 1), (0, 2)]);
+    let (from, to) = (&all[1], &all[2]);
+    from.wait_way(to, |way| way.starts_with("relay:"));
+    let (id, stopped, sender) = (to.id(), AtomicBool::new(false), &from.node);
+    std::thread::scope(|scope| {
+        let stopped = &stopped;
+        scope.spawn(move || {
+            while !stopped.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_micros(200));
+                let _ = sender.send(id.clone(), text("move".into()));
+            }
+        });
+        from.node.pair(to.node.show_code(60_000).unwrap().text).unwrap();
+        to.node.set_paused(from.id(), true);
+        // What had arrived before may still be on its way to the app.
+        std::thread::sleep(Duration::from_millis(100));
+        while to.events.try_recv().is_ok() {}
+        std::thread::sleep(Duration::from_secs(2));
+        stopped.store(true, Ordering::Relaxed);
+    });
+    let late = to.events.try_iter().filter(|e| matches!(e, NodeEvent::Message { .. })).count();
+    assert_eq!(late, 0);
+}
+
+#[test]
+fn a_large_message_survives_a_change_of_the_way() {
+    let all = network(&[Tablet, Phone, Phone], &[(0, 1), (0, 2)]);
+    let (from, to) = (&all[1], &all[2]);
+    from.wait_way(to, |way| way.starts_with("relay:"));
+    let large = text("x".repeat(20_000_000));
+    from.node.send(to.id(), large.clone()).unwrap();
+    from.node.pair(to.node.show_code(60_000).unwrap().text).unwrap();
+    let received = to.wait("message", |e| match e {
+        NodeEvent::Message { message, .. } => Some(message),
+        _ => None,
+    });
+    assert!(received == large);
+}
+
+#[test]
+fn an_app_that_was_started_again_is_reported_as_new() {
+    let (hub_keys, phone_keys) = (generate_identity(), generate_identity());
+    let pc = Device::start(Pc, hub_keys, 0, vec![]);
+    let phone = Device::start(Phone, phone_keys.clone(), 0, vec![]);
+    let peer = phone.node.pair(pc.node.show_code(60_000).unwrap().text).unwrap();
+    phone.wait_way(&pc, |_| true);
+    while pc.events.try_recv().is_ok() {}
+    // The first one says no goodbye.
+    let again = Device::start(Phone, phone_keys, 0, vec![peer]);
+    let events: Vec<bool> = (0..2)
+        .map(|_| {
+            pc.wait("session", |e| match e {
+                NodeEvent::SessionDown { .. } => Some(false),
+                NodeEvent::SessionUp { .. } => Some(true),
+                _ => None,
+            })
+        })
+        .collect();
+    assert_eq!(events, [false, true]);
+    drop(again);
 }
 
 /// Everything at the same time, from many threads. Afterwards all are connected, both

@@ -253,7 +253,7 @@ impl MediaReceiver {
     }
 }
 
-type Streams = (SendStream, RecvStream);
+type Streams = (Connection, SendStream, RecvStream);
 
 #[derive(Default)]
 pub(crate) struct IncomingStreams {
@@ -272,7 +272,7 @@ impl IncomingStreams {
 pub(crate) async fn receive_media(
     inner: Arc<Inner>,
     device_id: String,
-    connection: Connection,
+    mut connection: Connection,
     header: MediaHeader,
     mut send: SendStream,
     mut receive: RecvStream,
@@ -283,7 +283,7 @@ pub(crate) async fn receive_media(
         let live = lock(&inner.incoming_streams.live).get(&key).cloned();
         // Without one, the app has already ended the stream here.
         if let Some(live) = live {
-            let _ = live.send((send, receive)).await;
+            let _ = live.send((connection, send, receive)).await;
         }
         return;
     }
@@ -316,7 +316,7 @@ pub(crate) async fn receive_media(
                 Some(new) = next.recv() => new,
                 () = read => return,
             };
-            (send, receive) = new;
+            (connection, send, receive) = new;
         }
     };
     tokio::select! {

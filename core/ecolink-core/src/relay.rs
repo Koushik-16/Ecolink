@@ -115,6 +115,25 @@ impl Drop for Channel {
     }
 }
 
+/// Only one try per device at a time.
+struct Helped {
+    inner: Arc<Inner>,
+    id: String,
+}
+
+impl Helped {
+    fn new(inner: &Arc<Inner>, id: &str) -> Option<Self> {
+        let is_first = lock(&inner.helped).insert(id.to_owned());
+        is_first.then(|| Self { inner: inner.clone(), id: id.to_owned() })
+    }
+}
+
+impl Drop for Helped {
+    fn drop(&mut self) {
+        lock(&self.inner.helped).remove(&self.id);
+    }
+}
+
 fn header(end: Option<End>) -> proto::StreamHeader {
     proto::StreamHeader { content: Some(Content::Relay(proto::Relay { end })) }
 }
@@ -207,8 +226,21 @@ impl Inner {
     }
 
     /// Opens a session with `peer` through another device, if one reaches it. If there
-    /// is one already, only through a clearly faster device.
+    /// is one already, only through a clearly faster device. Goes on when the caller
+    /// gives up: the other side may already use the new session.
     pub(crate) async fn dial_through_others(self: &Arc<Self>, peer: &PeerRecord) {
+        let Some(helped) = Helped::new(self, &peer.device_id) else { return };
+        let (inner, peer) = (self.clone(), peer.clone());
+        let _ = self
+            .tasks
+            .spawn(async move {
+                inner.try_hubs(&peer).await;
+                drop(helped);
+            })
+            .await;
+    }
+
+    async fn try_hubs(self: &Arc<Self>, peer: &PeerRecord) {
         let id = &peer.device_id;
         let current = self.network_connection(id).ok().map(|c| self.radio.hub(c.remote_address()));
         let hubs = self.hubs(id);
@@ -325,7 +357,9 @@ impl Inner {
             // This device is in between. The last step has to be a direct one.
             Some(End::To(id)) if id != from && self.passes_on() => {
                 let Some(next) = self.direct_connection(&id) else { return };
-                let Ok((mut next_send, mut next_receive)) = next.open_bi().await else { return };
+                let Ok(Ok((mut next_send, mut next_receive))) = timeout(STEP_TIMEOUT, next.open_bi()).await else {
+                    return;
+                };
                 if wire::send_frame(&mut next_send, &header(Some(End::From(from)))).await.is_err()
                     || receive_ready(&mut next_receive).await.is_none()
                 {

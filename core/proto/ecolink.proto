@@ -41,8 +41,10 @@ message Hello {
   repeated string features = 8;
   // When this app started, in milliseconds since 1970. See Beacon.
   uint64 started = 9;
-  // Only from the side that opens the session: counts its tries. If two are ready at
-  // the same time, both sides keep the one with the higher number.
+  // Only from the side that opens the session: higher than every number that this
+  // device has used or received before. If two sessions are ready at the same time,
+  // both sides keep the one with the higher number, and of two equal ones that of
+  // the device with the higher id.
   uint64 attempt = 10;
 }
 
