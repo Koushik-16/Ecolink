@@ -43,6 +43,8 @@ const STABLE_SESSION: Duration = Duration::from_secs(10);
 /// Reading a large folder or a video thumbnail can take a while.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
+/// Longer than two keep-alives: a session without any sign of life since then may be dead.
+const SILENCE: Duration = Duration::from_secs(10);
 /// Connections that have not yet proved they belong to a paired device.
 const MAX_GREETINGS: usize = 16;
 pub(crate) const MAX_ENDPOINTS: usize = 4;
@@ -150,18 +152,20 @@ impl Node {
             .build()
             .map_err(network_error)?;
 
-        let endpoint = {
+        let (endpoint, socket) = {
             let _context = runtime.enter();
             let socket = UdpSocket::bind((bind_address, config.listen_port))
                 .or_else(|_| UdpSocket::bind((bind_address, 0)))
                 .map_err(network_error)?;
-            Endpoint::new(
+            let handle = socket.try_clone().map_err(network_error)?;
+            let endpoint = Endpoint::new(
                 EndpointConfig::default(),
                 Some(tls::server_config(&identity)?),
                 socket,
                 Arc::new(quinn::TokioRuntime),
             )
-            .map_err(network_error)?
+            .map_err(network_error)?;
+            (endpoint, handle)
         };
 
         let radio = Arc::new(Radio::default());
@@ -189,7 +193,9 @@ impl Node {
             file_provider: Mutex::default(),
             incoming_streams: IncomingStreams::default(),
             bind_address,
+            started: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64),
             endpoint: Mutex::new(Some(endpoint)),
+            sockets: Mutex::new((None, vec![socket])),
             radio,
             radio_endpoint: Mutex::new(Some(radio_endpoint)),
             listener,
@@ -325,13 +331,28 @@ impl Node {
     }
 
     /// Call after joining a network: retries all missing devices at once.
-    /// Without any network left, sessions end at once instead of timing out, so
-    /// that Bluetooth can take over.
+    /// Sessions through a network that is gone end at once instead of timing out, so
+    /// that the new network or Bluetooth can take over.
     pub fn network_changed(&self) {
-        if self.inner.bind_address.is_unspecified() && net::local_addresses().is_empty() {
-            self.inner.close_network_sessions();
+        self.inner.network_changed();
+    }
+
+    /// Only for Android: the handle of the network to use (`Network.getNetworkHandle`).
+    /// Needed for a Wi-Fi that is not the default network, such as the hotspot of
+    /// another device without internet. `None` leaves the choice to the system, which
+    /// is necessary while this device itself is the hotspot.
+    pub fn use_network(&self, handle: Option<u64>) -> Result<(), CoreError> {
+        let mut sockets = lock(&self.inner.sockets);
+        if sockets.0 == handle {
+            return Ok(());
         }
-        self.inner.network_change.send_replace(());
+        for socket in &sockets.1 {
+            net::use_network(socket, handle).map_err(network_error)?;
+        }
+        sockets.0 = handle;
+        drop(sockets);
+        self.inner.network_changed();
+        Ok(())
     }
 
     /// Uses an open Bluetooth stream to a paired device, with the platform as the
@@ -493,6 +514,7 @@ impl Node {
             let _ = timeout(Duration::from_millis(500), idle).await;
         });
         drop(endpoints);
+        lock(&self.inner.sockets).1.clear();
         self.inner.radio.remove_all();
         // The port is free only when every handle to the socket is gone. Wait
         // for that, so a node started right after this one gets the same port.
@@ -552,8 +574,12 @@ pub(crate) struct Inner {
     pub(crate) incoming_streams: IncomingStreams,
     bind_address: Ipv4Addr,
     pub(crate) port: u16,
+    /// Milliseconds since 1970.
+    pub(crate) started: u64,
     /// Taken when the node stops.
     endpoint: Mutex<Option<Endpoint>>,
+    /// The network chosen by the app, and handles to all sockets that have to use it.
+    sockets: Mutex<(Option<u64>, Vec<UdpSocket>)>,
     pub(crate) radio: Arc<Radio>,
     /// The same for sessions over Bluetooth.
     radio_endpoint: Mutex<Option<Endpoint>>,
@@ -581,6 +607,10 @@ pub(crate) struct Session {
     connection: Connection,
     /// Messages for the control stream.
     outbox: queue::UnboundedSender<Body>,
+    /// When something arrived last, or shortly after.
+    heard: Instant,
+    /// When the app at the other end started, in its own time. 0 if it did not say.
+    started: u64,
 }
 
 /// The task that keeps one device connected.
@@ -598,6 +628,8 @@ pub(crate) struct Established {
     send: SendStream,
     receive: RecvStream,
     features: Vec<String>,
+    /// When the app at the other end started.
+    started: u64,
 }
 
 /// Ends the session also when its task is replaced. A session that stayed
@@ -648,7 +680,7 @@ impl Inner {
         })
     }
 
-    fn has_network_session(&self, id: &str) -> bool {
+    pub(crate) fn has_network_session(&self, id: &str) -> bool {
         self.network_connection(id).is_ok()
     }
 
@@ -665,11 +697,49 @@ impl Inner {
         }
     }
 
-    fn close_network_sessions(&self) {
+    /// Keeps a handle to a socket that has to follow [`Node::use_network`].
+    pub(crate) fn keep_socket(&self, socket: UdpSocket) {
+        lock(&self.sockets).1.push(socket);
+    }
+
+    pub(crate) fn network_changed(&self) {
+        let has_none = self.bind_address.is_unspecified() && net::local_addresses().is_empty();
+        self.close_lost_sessions(has_none, net::own_addresses().as_deref());
+        self.network_change.send_replace(());
+    }
+
+    /// Ends the sessions that used an address this device no longer has, for example
+    /// after it moved from a router to a hotspot.
+    fn close_lost_sessions(&self, all: bool, own: Option<&[IpAddr]>) {
         for session in lock(&self.sessions).values() {
-            if !is_radio(session.connection.remote_address().ip()) {
-                session.connection.close(CLOSE_SHUTDOWN, b"");
+            let connection = &session.connection;
+            if is_radio(connection.remote_address().ip()) {
+                continue;
             }
+            if all || own.is_some_and(|own| is_lost(connection.local_ip(), own)) {
+                connection.close(CLOSE_SHUTDOWN, b"");
+            }
+        }
+    }
+
+    /// The device moved to another network if it calls from there and has been silent
+    /// here. Then its old session only stands in the way.
+    fn close_if_moved(&self, id: &str, address: SocketAddr) {
+        if let Some(session) = lock(&self.sessions).get(id)
+            && has_moved(session.connection.remote_address().ip(), address.ip(), session.heard.elapsed())
+        {
+            session.connection.close(CLOSE_SHUTDOWN, b"");
+        }
+    }
+
+    /// The app of the device started at `started`. Without this, a session with an app
+    /// that was stopped by force would only end when it times out.
+    pub(crate) fn close_if_restarted(&self, id: &str, started: u64) {
+        if let Some(session) = lock(&self.sessions).get(id)
+            && !is_radio(session.connection.remote_address().ip())
+            && has_restarted(session.started, started)
+        {
+            session.connection.close(CLOSE_SHUTDOWN, b"");
         }
     }
 
@@ -709,6 +779,7 @@ impl Inner {
             listen_port: self.port.into(),
             wake_macs: self.wake_macs.clone(),
             features: self.features.clone(),
+            started: self.started,
         }
     }
 
@@ -749,7 +820,7 @@ impl Inner {
         let key = tls::peer_key(&connection)?;
         let id = device_id(&key);
         let (mut send, mut receive) = connection.accept_bi().await.ok()?;
-        let features;
+        let (features, started);
         match wire::receive(&mut receive).await.ok()? {
             Some(Body::Hello(hello)) => {
                 if !self.update_peer(&id, &hello, connection.remote_address().ip()) {
@@ -760,10 +831,11 @@ impl Inner {
                     connection.close(CLOSE_PAUSED, b"");
                     return None;
                 }
-                features = hello.features;
+                (features, started) = (hello.features, hello.started);
                 wire::send(&mut send, Body::Hello(self.hello())).await.ok()?;
             }
             Some(Body::PairRequest(request)) => {
+                started = request.hello.as_ref().map_or(0, |h| h.started);
                 features = request.hello.as_ref().map(|h| h.features.clone()).unwrap_or_default();
                 match self.accept_pairing(&connection, key, request) {
                     Ok(_) => {
@@ -789,7 +861,7 @@ impl Inner {
                 return None;
             }
         }
-        Some(Established { device_id: id, connection, send, receive, features })
+        Some(Established { device_id: id, connection, send, receive, features, started })
     }
 
     fn accept_pairing(
@@ -926,6 +998,7 @@ impl Inner {
             send,
             receive,
             features: hello.features,
+            started: hello.started,
         };
         Ok((peer, session))
     }
@@ -1050,6 +1123,7 @@ impl Inner {
             send,
             receive,
             features: hello.features,
+            started: hello.started,
         })
     }
 
@@ -1092,10 +1166,10 @@ impl Inner {
     }
 
     async fn run_session(self: &Arc<Self>, session: Established) {
-        let Established { device_id: id, connection, mut send, mut receive, mut features } = session;
+        let Established { device_id: id, connection, mut send, mut receive, mut features, started } = session;
         let on_radio = is_radio(connection.remote_address().ip());
         let (outbox, mut outgoing) = queue::unbounded_channel();
-        match self.register(&id, &connection, outbox) {
+        match self.register(&id, &connection, outbox, started) {
             Registration::Done => {}
             Registration::NotPaired => return connection.close(CLOSE_NOT_PAIRED, b""),
             Registration::Paused => return connection.close(CLOSE_PAUSED, b""),
@@ -1140,6 +1214,7 @@ impl Inner {
                         }
                     }
                     Some(Body::Introduction(other)) => self.meet(&id, other),
+                    Some(Body::PeerAddress(seen)) => self.seen_at(&id, &seen),
                     Some(Body::Introduced(done)) => self.introduced(&id, done.device_id),
                     Some(Body::WakeSecret(shared)) => self.keep_wake_secret(&id, shared.secret),
                     Some(Body::WakeUp(_)) => self.emit(NodeEvent::WakeUp { device_id: id.clone() }),
@@ -1149,6 +1224,7 @@ impl Inner {
         };
         tokio::pin!(ended);
         let mut latency = tokio::time::interval(LATENCY_INTERVAL);
+        let mut heard = 0;
         let mut status = self.status.subscribe();
         status.mark_changed();
         let mut wake_change = self.wake_change.subscribe();
@@ -1174,10 +1250,23 @@ impl Inner {
                         break;
                     }
                 }
-                _ = latency.tick() => self.emit(NodeEvent::Latency {
-                    device_id: id.clone(),
-                    rtt_ms: connection.rtt().as_millis().try_into().unwrap_or(u32::MAX),
-                }),
+                _ = latency.tick() => {
+                    // Nothing is reported about a silent device, so that apps can tell long
+                    // before the connection counts as lost.
+                    let received = connection.stats().udp_rx.datagrams;
+                    if received != heard {
+                        heard = received;
+                        if let Some(session) = lock(&self.sessions).get_mut(&id)
+                            && session.connection.stable_id() == connection.stable_id()
+                        {
+                            session.heard = Instant::now();
+                        }
+                        self.emit(NodeEvent::Latency {
+                            device_id: id.clone(),
+                            rtt_ms: connection.rtt().as_millis().try_into().unwrap_or(u32::MAX),
+                        });
+                    }
+                }
             }
         }
 
@@ -1235,6 +1324,7 @@ impl Inner {
             let mut peers = lock(&self.peers);
             let Some(peer) = peers.get_mut(id) else { return };
             if self.has_network_session(id) {
+                self.close_if_moved(id, address);
                 return;
             }
             add_endpoint(peer, address).then(|| peer.clone())
@@ -1253,6 +1343,7 @@ impl Inner {
         id: &str,
         connection: &Connection,
         outbox: queue::UnboundedSender<Body>,
+        started: u64,
     ) -> Registration {
         let old = {
             let peers = lock(&self.peers);
@@ -1265,7 +1356,7 @@ impl Inner {
             {
                 return Registration::NotNeeded;
             }
-            let session = Session { connection: connection.clone(), outbox };
+            let session = Session { connection: connection.clone(), outbox, heard: Instant::now(), started };
             let mut sessions = lock(&self.sessions);
             // Under this lock, so that `set_paused` cannot miss the new session.
             if self.is_paused(id) {
@@ -1470,6 +1561,21 @@ fn new_peer(key: [u8; 32], hello: &proto::Hello, kx_public_key: Vec<u8>, address
     peer
 }
 
+/// `local` is the own address a connection uses, as far as the system tells it.
+fn is_lost(local: Option<IpAddr>, own: &[IpAddr]) -> bool {
+    local.is_some_and(|ip| !ip.is_unspecified() && !own.contains(&ip.to_canonical()))
+}
+
+/// Only a later start counts, so that a repeated old beacon does no harm.
+fn has_restarted(known: u64, seen: u64) -> bool {
+    known != 0 && seen > known
+}
+
+/// A device with several networks calls from all of them, so only silence counts.
+fn has_moved(known: IpAddr, seen: IpAddr, silent_for: Duration) -> bool {
+    known != seen && silent_for > SILENCE
+}
+
 fn describe(peer: &mut PeerRecord, hello: &proto::Hello, address: IpAddr) {
     peer.name = clean_text(&hello.device_name);
     peer.kind = DeviceKind::from_proto(hello.kind);
@@ -1491,4 +1597,39 @@ fn add_endpoint(peer: &mut PeerRecord, address: SocketAddr) -> bool {
     peer.endpoints.insert(0, endpoint);
     peer.endpoints.truncate(MAX_ENDPOINTS);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_through_a_network_that_is_gone_is_lost() {
+        let router: IpAddr = "192.168.1.7".parse().unwrap();
+        let hotspot: IpAddr = "192.168.137.20".parse().unwrap();
+        assert!(!is_lost(Some(router), &[router, hotspot]));
+        assert!(is_lost(Some(router), &[hotspot]));
+        assert!(!is_lost(Some("::ffff:192.168.137.20".parse().unwrap()), &[hotspot]));
+        // Not every system tells the address.
+        assert!(!is_lost(None, &[hotspot]));
+        assert!(!is_lost(Some(Ipv4Addr::UNSPECIFIED.into()), &[hotspot]));
+    }
+
+    #[test]
+    fn only_a_later_start_ends_a_session() {
+        assert!(has_restarted(1_000, 2_000));
+        assert!(!has_restarted(2_000, 2_000));
+        assert!(!has_restarted(2_000, 1_000));
+        // Version 0.2.0 does not tell.
+        assert!(!has_restarted(0, 2_000));
+        assert!(!has_restarted(2_000, 0));
+    }
+
+    #[test]
+    fn a_device_has_moved_if_it_calls_from_elsewhere_and_is_silent_here() {
+        let (old, new) = ("192.168.1.7".parse().unwrap(), "192.168.137.20".parse().unwrap());
+        assert!(has_moved(old, new, SILENCE * 2));
+        assert!(!has_moved(old, new, SILENCE / 2));
+        assert!(!has_moved(old, old, SILENCE * 2));
+    }
 }

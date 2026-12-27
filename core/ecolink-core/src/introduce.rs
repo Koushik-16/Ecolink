@@ -29,6 +29,12 @@ fn introduction_of(peer: &PeerRecord) -> Body {
     })
 }
 
+/// The first address is where the PC has just seen it.
+fn address_of(peer: &PeerRecord) -> Option<Body> {
+    let endpoint = peer.endpoints.first()?.clone();
+    Some(Body::PeerAddress(proto::PeerAddress { device_id: peer.device_id.clone(), endpoint }))
+}
+
 /// Checks an introduction from the paired device `from`.
 fn new_peer(own: DeviceKind, from: DeviceKind, other: proto::Introduction) -> Option<PeerRecord> {
     let kind = DeviceKind::from_proto(other.kind);
@@ -64,30 +70,35 @@ fn is_local(endpoint: &str) -> bool {
 
 impl Inner {
     /// On the PC: tells a device that has just connected and the other connected
-    /// ones about each other, unless both have confirmed that before.
+    /// ones about each other. Those that know each other already learn the current
+    /// addresses: not every hotspot passes broadcasts on between its devices.
     pub(crate) fn introduce(&self, id: &str) {
         if self.device.kind != DeviceKind::Pc || !self.introduces.load(Ordering::Relaxed) {
             return;
         }
         let connected: Vec<String> =
             lock(&self.sessions).keys().filter(|other| *other != id).cloned().collect();
-        let pairs: Vec<(PeerRecord, PeerRecord)> = {
+        let pairs: Vec<(PeerRecord, PeerRecord, bool)> = {
             let peers = lock(&self.peers);
             let Some(new) = peers.get(id) else { return };
             connected
                 .iter()
                 .filter_map(|other| peers.get(other))
-                .filter(|other| {
-                    let known = new.introduced.contains(&other.device_id);
-                    !(known && other.introduced.contains(&new.device_id))
+                .map(|other| {
+                    let known = new.introduced.contains(&other.device_id)
+                        && other.introduced.contains(&new.device_id);
+                    (new.clone(), other.clone(), known)
                 })
-                .map(|other| (new.clone(), other.clone()))
                 .collect()
         };
-        for (one, other) in pairs {
+        for (one, other, known) in pairs {
             // A device that has just left gets it on its next connection.
-            let _ = self.send_control(&one.device_id, introduction_of(&other));
-            let _ = self.send_control(&other.device_id, introduction_of(&one));
+            for (to, about) in [(&one, &other), (&other, &one)] {
+                let message = if known { address_of(about) } else { Some(introduction_of(about)) };
+                if let Some(message) = message {
+                    let _ = self.send_control(&to.device_id, message);
+                }
+            }
         }
     }
 
@@ -108,6 +119,18 @@ impl Inner {
             self.spawn_link(id.clone(), None);
         }
         let _ = self.send_control(from, Body::Introduced(proto::Introduced { device_id: id }));
+    }
+
+    /// The device `from` says where another one is now.
+    pub(crate) fn seen_at(&self, from: &str, seen: &proto::PeerAddress) {
+        let is_pc = lock(&self.peers).get(from).is_some_and(|p| p.kind == DeviceKind::Pc);
+        if is_pc
+            && seen.device_id != from
+            && is_local(&seen.endpoint)
+            && let Ok(address) = seen.endpoint.parse()
+        {
+            self.peer_found(&seen.device_id, address);
+        }
     }
 
     /// On the PC: `id` confirms that it knows `other` now.

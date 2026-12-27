@@ -39,6 +39,8 @@ message Hello {
   repeated bytes wake_macs = 7;
   // What this device can do, for example "files" or "calls". See NodeConfig.
   repeated string features = 8;
+  // When this app started, in milliseconds since 1970. See Beacon.
+  uint64 started = 9;
 }
 
 // Sent instead of Hello by a device that has just scanned a QR code.
@@ -81,6 +83,7 @@ message Envelope {
     Introduction introduction = 8;
     Introduced introduced = 9;
     WakeSecret wake_secret = 10;
+    PeerAddress peer_address = 11;
   }
 }
 
@@ -94,6 +97,12 @@ message Introduction {
   DeviceKind kind = 4;
   string model = 5;
   repeated string endpoints = 6;
+}
+
+// From a PC: where a device is now that the receiver has already met. Never pairs anything.
+message PeerAddress {
+  string device_id = 1;
+  string endpoint = 2;
 }
 
 // The answer. Afterwards the PC never introduces these two again, so that they
@@ -154,6 +163,9 @@ message SignedBeacon {
 message Beacon {
   string device_id = 1;
   uint32 port = 2;
+  // Later than in the Hello of the session: the app was started again, and the
+  // session ended without a word. 0 in version 0.2.0.
+  uint64 started = 3;
 }
 
 // Local storage only, never sent. Used by platforms without the Store object.

@@ -480,6 +480,48 @@ fn a_pc_connects_its_devices_with_each_other_once() {
     }
 }
 
+/// Not every hotspot passes broadcasts on between the devices in it, but all of them reach the PC.
+#[test]
+fn a_pc_tells_its_devices_where_the_others_are_now() {
+    // The lower id connects, so the phone needs the new address of the tablet.
+    let (phone_keys, tablet_keys) = loop {
+        let (phone, tablet) = (generate_identity(), generate_identity());
+        if device_id_of(&phone) < device_id_of(&tablet) {
+            break (phone, tablet);
+        }
+    };
+    let pc = Device::new("Desk", DeviceKind::Pc);
+    let phone = Device::start("Pocket", DeviceKind::Phone, &phone_keys, 0, vec![]);
+    let tablet = Device::start("Sofa", DeviceKind::Tablet, &tablet_keys, 0, vec![]);
+    let tablet_id = tablet.node.device_id();
+    phone.node.pair(pc.code()).unwrap();
+    tablet.node.pair(pc.code()).unwrap();
+    while phone.wait_up() != tablet_id {}
+    let mut confirmed = vec![];
+    while confirmed.len() < 2 || confirmed.iter().any(|p: &PeerRecord| p.introduced.is_empty()) {
+        save(&mut confirmed, pc.wait("saved", Some));
+    }
+
+    let mut saved = vec![];
+    tablet.node.stop();
+    for event in tablet.events.try_iter() {
+        save(&mut saved, event);
+    }
+    assert_eq!(saved.len(), 2);
+    let blocker = std::net::UdpSocket::bind(("127.0.0.1", tablet.node.listen_port())).unwrap();
+    let moved = Device::start("Sofa", DeviceKind::Tablet, &tablet_keys, 0, saved);
+    assert_ne!(moved.node.listen_port(), tablet.node.listen_port());
+    while phone.wait_up() != tablet_id {}
+    drop(blocker);
+}
+
+fn device_id_of(identity: &[u8]) -> String {
+    let device = Device::start("Id", DeviceKind::Phone, identity, 0, vec![]);
+    let id = device.node.device_id();
+    device.node.stop();
+    id
+}
+
 #[test]
 fn a_pc_can_keep_its_devices_apart() {
     let pc = Device::new("Desk", DeviceKind::Pc);
