@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.booleanResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -32,6 +33,7 @@ import com.example.ecolink.NotificationRule
 import com.example.ecolink.R
 import com.example.ecolink.Settings
 import com.example.ecolink.calls.CallCenter
+import com.example.ecolink.calls.PhoneBook
 import com.example.ecolink.input.RemoteInput
 import com.example.ecolink.notifications.NotificationCenter
 import com.example.ecolink.notifications.NotificationMirror
@@ -145,10 +147,12 @@ internal fun CallSettings(center: CallCenter) {
     val context = LocalContext.current
     var calls by remember { mutableStateOf(center.canCall) }
     var contacts by remember { mutableStateOf(context.isGranted(Manifest.permission.READ_CONTACTS)) }
+    var recentCalls by remember { mutableStateOf(PhoneBook.RECENT_CALLS.all(context::isGranted)) }
     var phoneApp by remember { mutableStateOf(center.isPhoneApp) }
     fun refresh() {
         calls = center.canCall
         contacts = context.isGranted(Manifest.permission.READ_CONTACTS)
+        recentCalls = PhoneBook.RECENT_CALLS.all(context::isGranted)
         phoneApp = center.isPhoneApp
         center.permissionsChanged()
     }
@@ -158,6 +162,7 @@ internal fun CallSettings(center: CallCenter) {
     }
     val askCalls = rememberPermissionRequest(*CallCenter.PERMISSIONS.toTypedArray()) { refresh() }
     val askContacts = rememberPermissionRequest(Manifest.permission.READ_CONTACTS) { refresh() }
+    val askRecentCalls = rememberPermissionRequest(*PhoneBook.RECENT_CALLS.toTypedArray()) { refresh() }
     // Android grants the call list together with the role.
     val askRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         refresh()
@@ -180,6 +185,16 @@ internal fun CallSettings(center: CallCenter) {
             done = contacts,
             onClick = askContacts,
         )
+        if (booleanResource(R.bool.asks_for_recent_calls)) {
+            Step(
+                R.drawable.ic_history,
+                title = stringResource(R.string.calls_recent),
+                text = stringResource(R.string.settings_recent_calls_text),
+                button = stringResource(R.string.setup_allow),
+                done = recentCalls,
+                onClick = askRecentCalls,
+            )
+        }
         Step(
             R.drawable.ic_phone,
             title = stringResource(R.string.settings_phone_title),

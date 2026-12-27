@@ -24,8 +24,8 @@ android {
         applicationId = "com.example.ecolink"
         minSdk = 35
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
 
         ndk {
             // The Rust core is built for this ABI only; see rustcore/build.gradle.kts.

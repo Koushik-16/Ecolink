@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Google Play allows the list of calls only for the phone app. Other editions may ask for it. -->
+    <bool name="asks_for_recent_calls">false</bool>
+</resources>

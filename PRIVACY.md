@@ -1,6 +1,6 @@
 # Data and privacy
 
-*EcoLink 0.2.0 for Android and Windows. Last changed: 27 December 2026.*
+*EcoLink 0.2 for Android and Windows. Last changed: 27 December 2026.*
 
 **In short: EcoLink collects nothing. There is no account, no server of ours, no advertising and no statistics. Your
 data goes only from one of your own paired devices to another, encrypted.**
@@ -25,7 +25,7 @@ Only between devices that you have paired by QR code, or that your own PC has in
 | File names, previews and contents of shared folders | When you look through the other device | Only what you open or save |
 | Clipboard text and pictures | When you send the clipboard | The last 100 texts, encrypted; never those marked as sensitive |
 | Notifications, also those of the PC on Android devices | After you allow access to notifications | No |
-| Contacts, recent calls, blocked numbers, current calls | After you allow calls | No |
+| Contacts, recent calls, blocked numbers, current calls | After you allow calls, contacts and recent calls, each on its own | No |
 | Text messages with their pictures, names of the SIM cards | After you allow text messages (direct download only) | No |
 | Names and icons of installed apps | When the list of apps is opened | No |
 | Screen, camera, microphone, sound | Only while you share it. Android shows this at all times | No |

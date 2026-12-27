@@ -200,7 +200,10 @@ private fun People(
         }
         LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
             if (!searching && tab == DialerTab.Recent) {
-                if (calls.isEmpty()) item { Hint(R.string.calls_no_calls) }
+                if (calls.isEmpty()) item {
+                    val nothing = book?.recentCalls.isNullOrEmpty()
+                    Hint(if (nothing) R.string.calls_none_known else R.string.calls_no_calls)
+                }
                 itemsIndexed(calls) { index, group -> ListRow(index, calls.size) { CallRow(group, onShow, onDial) } }
                 return@LazyColumn
             }

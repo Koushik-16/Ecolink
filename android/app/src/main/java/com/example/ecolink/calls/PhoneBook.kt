@@ -117,7 +117,6 @@ class PhoneBook @Inject constructor(@ApplicationContext private val context: Con
     }
 
     private fun recentCalls(accounts: Map<String, String>): List<RecentCallInfo> {
-        // Google Play allows this permission only for the phone app, so only then it is asked for.
         if (!context.isGranted(Manifest.permission.READ_CALL_LOG)) return emptyList()
         val columns = arrayOf(
             CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER, CallLog.Calls.DATE,
@@ -157,6 +156,8 @@ class PhoneBook @Inject constructor(@ApplicationContext private val context: Con
     }
 
     companion object {
+        /** The phone app gets them from Android. See also `asks_for_recent_calls`. */
+        val RECENT_CALLS = listOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.WRITE_CALL_LOG)
         val EDITING = listOf(Manifest.permission.WRITE_CONTACTS, Manifest.permission.WRITE_CALL_LOG)
         private const val MAX_CONTACTS = 5000
         private const val MAX_RECENT = 300

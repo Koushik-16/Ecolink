@@ -23,7 +23,7 @@ with a post-quantum key exchange (ML-KEM). When there is no common Wi-Fi, calls,
 
 | System | File | Needs |
 | --- | --- | --- |
-| Android | [`releases/EcoLink-0.2.0-android.apk`](releases/EcoLink-0.2.0-android.apk) | Android 15 or later, 64-bit ARM |
+| Android | [`releases/EcoLink-0.2.1-android.apk`](releases/EcoLink-0.2.1-android.apk) | Android 15 or later, 64-bit ARM |
 | Windows | [`releases/EcoLink-0.2.0-win-x64.exe`](releases/EcoLink-0.2.0-win-x64.exe) | Windows 11, x64 |
 
 Compare the files with [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt). How to install them, and which warnings

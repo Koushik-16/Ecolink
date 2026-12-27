@@ -258,7 +258,8 @@
     <string name="settings_sms_text">Read and send text messages from your paired devices. Your plan\'s normal prices apply.</string>
     <string name="sms_failed">The phone could not send the message.</string>
     <string name="settings_phone_title">Use EcoLink as phone app</string>
-    <string name="settings_phone_text">Needed to mute, hold, merge and move the sound of calls from another device, and to see recent calls.</string>
+    <string name="settings_phone_text">Needed to mute, hold, merge and move the sound of calls from another device. Also allows the list of recent calls.</string>
+    <string name="settings_recent_calls_text">Shows the recent calls of this phone on your PC and other devices, where you can also delete them.</string>
 
     <string name="background_title">Goes offline when locked</string>
     <string name="background_text">Android stops EcoLink soon after the screen turns off. Turn off battery optimisation for it, and allow background use if your phone has a switch for that.</string>
@@ -323,6 +324,7 @@
     <string name="calls_favourites">Favourites</string>
     <string name="calls_no_favourites">Open a contact and tap Favourite to find it here.</string>
     <string name="calls_no_calls">No calls here.</string>
+    <string name="calls_none_known">No calls here. If some are missing, open EcoLink on the phone, choose Settings, and allow the recent calls under Calls.</string>
     <string name="calls_all">All</string>
     <string name="calls_rejected">Declined</string>
     <string name="calls_blocked">Blocked</string>

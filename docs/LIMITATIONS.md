@@ -19,6 +19,7 @@
 - **The voice stays on the phone.** The PC shows and controls the call, but Windows currently refuses its Bluetooth call
   interface to EcoLink. It is Windows that decides this; a driver of our own would not change it.
 - Sound of a call cannot move to another Android device.
+- Your other devices show recent calls only after you allow them on the phone: **Settings > Calls > Recent calls**.
 - Blocking, silencing unknown callers and answering with a message need EcoLink to be the phone app.
 - Not possible for an app like this: spam lists of Google or the network operator, Google's Call Screen, live transcripts,
   Wi-Fi calling and VoLTE settings.
