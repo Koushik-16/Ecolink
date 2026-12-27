@@ -58,6 +58,8 @@ const PAUSED_RETRY: Duration = Duration::from_secs(15);
 pub(crate) const STABLE_SESSION: Duration = Duration::from_secs(10);
 /// Reading a large folder or a video thumbnail can take a while.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the side that is usually called waits before it calls itself.
+const PATIENCE: Duration = Duration::from_secs(4);
 const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
 /// Without an answer a session ends, also if the device can still be heard.
 const MAX_SILENCE: Duration = Duration::from_secs(30);
@@ -996,8 +998,10 @@ impl Inner {
         }
     }
 
-    /// Exactly one side of each pair reconnects, so two sessions never race.
-    /// Mobile devices call the PC; between equals the lower id calls.
+    /// One side of each pair calls first, so that two sessions rarely race: mobile devices
+    /// call the PC, and between equals the lower id calls. The other side calls only when
+    /// that has not worked for [`PATIENCE`], for example because a firewall or the hotspot
+    /// of a PC lets nothing in.
     fn is_dialer(&self, peer: &PeerRecord) -> bool {
         match (self.device.kind == DeviceKind::Pc, peer.kind == DeviceKind::Pc) {
             (false, true) => true,
@@ -1284,12 +1288,15 @@ impl Inner {
                 }
             }
             let Some(peer) = lock(&self.peers).get(&id).cloned() else { return };
-            if !self.is_dialer(&peer) {
-                return;
+            let is_dialer = self.is_dialer(&peer);
+            if !is_dialer && self.is_called_within(&id, PATIENCE, &mut session_change).await {
+                continue;
             }
             let help = async {
                 sleep(HEAD_START).await;
-                self.dial_through_others(&peer).await;
+                if is_dialer {
+                    self.dial_through_others(&peer).await;
+                }
                 std::future::pending::<()>().await;
             };
             let dialled = tokio::select! {
@@ -1320,7 +1327,8 @@ impl Inner {
                     backoff = MIN_BACKOFF;
                     continue;
                 }
-                Ok(Err(_)) | Err(_) => self.dial_through_others(&peer).await,
+                Ok(Err(_)) | Err(_) if is_dialer => self.dial_through_others(&peer).await,
+                Ok(Err(_)) | Err(_) => {}
             }
             if self.has_network_session(&id) {
                 backoff = backoff.min(MAX_DETOUR_BACKOFF);
@@ -1331,6 +1339,23 @@ impl Inner {
                 () = found.notified() => backoff = MIN_BACKOFF,
             }
         }
+    }
+
+    /// Whether a direct session with a device exists after at most `patience`.
+    async fn is_called_within(
+        &self,
+        id: &str,
+        patience: Duration,
+        session_change: &mut watch::Receiver<()>,
+    ) -> bool {
+        let called = async {
+            while self.direct_connection(id).is_none() {
+                if session_change.changed().await.is_err() {
+                    return;
+                }
+            }
+        };
+        timeout(patience, called).await.is_ok()
     }
 
     async fn dial(&self, peer: &PeerRecord) -> Result<Established, DialError> {
@@ -1356,7 +1381,7 @@ impl Inner {
         // is still of use.
         let gate = self.gate(&peer.device_id).lock_owned().await;
         let address = connection.remote_address().ip();
-        if is_virtual(address) && self.direct_connection(&peer.device_id).is_some()
+        if (is_virtual(address) || !self.is_dialer(peer)) && self.direct_connection(&peer.device_id).is_some()
             || is_radio(address) && self.has_network_session(&peer.device_id)
             || is_radio(address) && is_relay(address) && self.has_session(&peer.device_id)
         {

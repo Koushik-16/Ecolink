@@ -137,6 +137,11 @@ impl Device {
 
 /// Paired devices, but only the pairs in `direct` reach each other.
 fn network(kinds: &[DeviceKind], direct: &[(usize, usize)]) -> Vec<Device> {
+    network_where(kinds, |one, other| direct.contains(&(one, other)) || direct.contains(&(other, one)))
+}
+
+/// Paired devices, where `reaches` tells whether the first one can call the second one.
+fn network_where(kinds: &[DeviceKind], reaches: impl Fn(usize, usize) -> bool) -> Vec<Device> {
     let keys: Vec<_> = kinds.iter().map(|_| generate_identity()).collect();
     let devices: Vec<_> = kinds.iter().zip(&keys).map(|(kind, k)| Device::start(*kind, k.clone(), 0, vec![])).collect();
     let mut records = vec![vec![]; kinds.len()];
@@ -156,9 +161,8 @@ fn network(kinds: &[DeviceKind], direct: &[(usize, usize)]) -> Vec<Device> {
     drop(devices);
     let start = |index: usize| {
         let peers = records[index].iter().map(|(other, record)| {
-            let reachable = direct.contains(&(index, *other)) || direct.contains(&(*other, index));
             // Nobody listens on the discard port.
-            let port = if reachable { ports[*other] } else { 9 };
+            let port = if reaches(index, *other) { ports[*other] } else { 9 };
             PeerRecord { endpoints: vec![format!("127.0.0.1:{port}")], ..record.clone() }
         });
         Device::start(kinds[index], keys[index].clone(), ports[index], peers.collect())
@@ -336,6 +340,18 @@ fn outgoing_sessions_have_a_port_of_their_own() {
     all[0].wait_way(&all[1], |_| true);
     let seen: std::net::SocketAddr = all[0].way(&all[1]).unwrap().parse().unwrap();
     assert_ne!(seen.port(), all[1].node.listen_port());
+}
+
+/// The hotspot or the firewall of a PC may let nothing in. Then the PC has to call.
+#[test]
+fn one_direction_is_enough_to_connect() {
+    for kinds in [[Pc, Phone], [Phone, Tablet]] {
+        for caller in [0, 1] {
+            let all = network_where(&kinds, |from, _| from == caller);
+            all[0].wait_way(&all[1], |way| way.starts_with("127.0.0.1:"));
+            assert!(all[0].reaches(&all[1], "there") && all[1].reaches(&all[0], "and back"));
+        }
+    }
 }
 
 fn text(text: String) -> FeatureMessage {
