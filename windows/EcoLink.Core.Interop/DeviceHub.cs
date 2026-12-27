@@ -66,6 +66,7 @@ public sealed class DeviceHub : IDisposable
         {
             Devices.Add(new Device(peer) { LastSeen = LoadLastSeen(peer.DeviceId), IsPaused = GetSetting(PausedSetting(peer.DeviceId)) == "on" });
         }
+        Device.SetLabels(Devices);
         Transfers = new TransferList(this);
         Notifications = new NotificationList(this);
         Clipboard = new ClipboardSync(this);
@@ -564,6 +565,7 @@ public sealed class DeviceHub : IDisposable
                 var paired = Find(peer.DeviceId);
                 if (paired is null) Devices.Add(paired = new Device(peer));
                 else paired.Update(peer);
+                Device.SetLabels(Devices);
                 // Pairing again means that the user wants it.
                 SetSetting(PausedSetting(peer.DeviceId), "off");
                 paired.IsPaused = false;
@@ -573,12 +575,14 @@ public sealed class DeviceHub : IDisposable
             case NodeEvent.PeerUpdated(var peer) when Find(peer.DeviceId) is { } device:
                 _store.Add(s => s.SavePeer(peer));
                 device.Update(peer);
+                Device.SetLabels(Devices);
                 break;
             case NodeEvent.PeerRemoved(var id):
                 _store.Add(s => s.DeletePeer(id));
                 if (Find(id) is { } removed)
                 {
                     Devices.Remove(removed);
+                    Device.SetLabels(Devices);
                     Removed?.Invoke(removed);
                     Log("removed", removed);
                 }

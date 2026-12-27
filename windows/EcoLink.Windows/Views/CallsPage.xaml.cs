@@ -56,7 +56,7 @@ public sealed record RecentCard(RecentCallInfo Call)
         "voicemail" => "Voicemail",
         _ => "Incoming",
     };
-    public string Glyph => Call.Kind switch { "missed" => "\uE8F0", "outgoing" => "\uE8F2", "rejected" or "blocked" => "\uE733", "voicemail" => "\uE77C", _ => "\uE8F1" };
+    public string Glyph => Call.Kind switch { "missed" => "\uE778", "outgoing" => "\uE7F2", "rejected" or "blocked" => "\uE733", "voicemail" => "\uE77C", _ => "\uE77E" };
     public string Detail => Call.Sim.Length > 0 ? $"{Kind} · {At:g} · {Call.Sim}" : $"{Kind} · {At:g}";
     public string Duration => Call.DurationS == 0 ? "" : TimeOf(Call.DurationS);
     /// <summary>In a list that already says the day.</summary>

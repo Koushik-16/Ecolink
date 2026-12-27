@@ -61,7 +61,8 @@ public sealed partial class PhotosPage : Page
     {
         var devices = App.Hub.Devices.Where(d => d.CanBrowse).ToList();
         var wanted = _device is not null && devices.Contains(_device) ? _device : devices.FirstOrDefault();
-        Devices.ItemsSource = devices;
+        // A list that is open would close, and the photos would load again.
+        if (Devices.ItemsSource is not List<Device> old || !old.SequenceEqual(devices)) Devices.ItemsSource = devices;
         Devices.Visibility = DevicesPage.If(devices.Count > 1);
         Devices.SelectedItem = wanted;
         if (wanted is null) Load(null);

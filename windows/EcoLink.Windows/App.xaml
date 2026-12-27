@@ -25,6 +25,16 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- For lists of devices to choose from. -->
+            <DataTemplate x:Key="DeviceChoice">
+                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+            <DataTemplate x:Key="DeviceAndStatus">
+                <StackPanel Padding="0,8">
+                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="{Binding StatusText}" />
+                </StackPanel>
+            </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

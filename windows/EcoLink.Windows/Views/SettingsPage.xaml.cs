@@ -23,7 +23,7 @@ public sealed partial class SettingsPage : Page
         NotificationSwitch.IsOn = PcNotifications.IsOn;
         BatterySwitch.IsOn = WindowsSettings.WarnsOfLowBattery;
         AwayDevice.Items.Add(new ComboBoxItem { Content = "Never", Tag = "" });
-        foreach (var device in _hub.Devices) AwayDevice.Items.Add(new ComboBoxItem { Content = device.Name, Tag = device.Id });
+        foreach (var device in _hub.Devices) AwayDevice.Items.Add(new ComboBoxItem { Content = device.Label, Tag = device.Id });
         AwayDevice.SelectedItem = AwayDevice.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == AwayLock.DeviceId) ?? AwayDevice.Items[0];
         Loaded += async (_, _) => StartupSwitch.IsOn = _starts = await WindowsSettings.StartsWithWindowsAsync();
         About.Text = $"EcoLink {DeviceHub.AppVersion}\nDevice ID {_hub.DeviceId}\nUDP port {_hub.Port}\nData folder {App.DataDirectory}";

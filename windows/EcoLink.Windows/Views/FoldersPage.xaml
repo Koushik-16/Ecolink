@@ -19,7 +19,7 @@
                 <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="local:DeviceFolders">
                         <StackPanel Spacing="8">
-                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind Device.Name}" />
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind Device.Label, Mode=OneWay}" TextWrapping="Wrap" />
                             <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Message, Mode=OneWay}" />
                             <ItemsRepeater ItemsSource="{x:Bind Folders}">
                                 <ItemsRepeater.Layout>

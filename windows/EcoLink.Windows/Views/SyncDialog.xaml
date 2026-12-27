@@ -11,7 +11,7 @@
     PrimaryButtonClick="OnSync"
     PrimaryButtonText="Sync">
     <StackPanel Width="440" Spacing="16">
-        <ComboBox x:Name="Devices" HorizontalAlignment="Stretch" DisplayMemberPath="Name" Header="Device" SelectionChanged="OnDevice" />
+        <ComboBox x:Name="Devices" HorizontalAlignment="Stretch" ItemTemplate="{StaticResource DeviceChoice}" Header="Device" SelectionChanged="OnDevice" />
         <RadioButtons x:Name="Directions" SelectedIndex="0" SelectionChanged="OnDirection">
             <RadioButton x:Name="FromDevice" Content="Copy a folder of the device to this PC" />
             <RadioButton x:Name="ToDevice" Content="Copy a folder of this PC to the device" />

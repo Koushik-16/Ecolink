@@ -66,7 +66,7 @@ public sealed partial class FoldersPage : Page
         Loaded += (_, _) =>
         {
             App.Hub.Devices.CollectionChanged += OnDevicesChanged;
-            Rebuild();
+            Add(App.Hub.Devices);
         };
         Unloaded += (_, _) =>
         {
@@ -75,7 +75,22 @@ public sealed partial class FoldersPage : Page
         };
     }
 
-    private void OnDevicesChanged(object? sender, NotifyCollectionChangedEventArgs e) => Rebuild();
+    private void OnDevicesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action is not (NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Remove))
+        {
+            Clear();
+            Add(App.Hub.Devices);
+            return;
+        }
+        // The other devices keep their folders and are not asked again.
+        foreach (var group in _groups.Where(g => e.OldItems?.Contains(g.Device) == true).ToList())
+        {
+            group.Device.PropertyChanged -= OnDeviceChanged;
+            _groups.Remove(group);
+        }
+        Add(e.NewItems?.Cast<Device>() ?? []);
+    }
 
     private void Clear()
     {
@@ -83,10 +98,9 @@ public sealed partial class FoldersPage : Page
         _groups.Clear();
     }
 
-    private void Rebuild()
+    private void Add(IEnumerable<Device> devices)
     {
-        Clear();
-        foreach (var device in App.Hub.Devices)
+        foreach (var device in devices)
         {
             var group = new DeviceFolders(device);
             device.PropertyChanged += OnDeviceChanged;

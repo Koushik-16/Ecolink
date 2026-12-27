@@ -90,14 +90,35 @@ public sealed partial class MainWindow : Window
             MessagesBadge.Value = Math.Min(App.Hub.Messages.Unread, 99);
             MessagesBadge.Visibility = MessagesBadge.Value > 0 ? Visibility.Visible : Visibility.Collapsed;
         };
-        App.Hub.Devices.CollectionChanged += (_, _) => UpdateTray();
-        App.Hub.DeviceConnected += _ => UpdateTray();
-        App.Hub.DeviceDisconnected += _ => UpdateTray();
+        App.Hub.Devices.CollectionChanged += (_, e) =>
+        {
+            foreach (Core.Device device in e.OldItems ?? Array.Empty<Core.Device>()) device.PropertyChanged -= OnDeviceChanged;
+            foreach (Core.Device device in e.NewItems ?? Array.Empty<Core.Device>()) device.PropertyChanged += OnDeviceChanged;
+            QueueTray();
+        };
+        foreach (var device in App.Hub.Devices) device.PropertyChanged += OnDeviceChanged;
         UpdateTray();
         _hotkey = new Hotkey(WinRT.Interop.WindowNative.GetWindowHandle(this), () => Open("clipboard"));
     }
 
     private int _trayDevices;
+    private bool _trayQueued;
+
+    private void OnDeviceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(Core.Device.IsConnected) or nameof(Core.Device.Features) or nameof(Core.Device.Label)) QueueTray();
+    }
+
+    /// <summary>Many devices can come back at the same moment, for example after standby. The menu is built once then.</summary>
+    private void QueueTray()
+    {
+        if (_trayQueued) return;
+        _trayQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _trayQueued = false;
+            UpdateTray();
+        });
+    }
 
     /// <summary>The connected devices with what is needed most often, above the other entries.</summary>
     private void UpdateTray()
@@ -108,7 +129,7 @@ public sealed partial class MainWindow : Window
         if (connected.Count == 0) return;
         foreach (var device in connected)
         {
-            var actions = new MenuFlyoutSubItem { Text = device.Name };
+            var actions = new MenuFlyoutSubItem { Text = device.Label };
             void Add(bool possible, string text, Action action)
             {
                 if (possible) actions.Items.Add(new MenuFlyoutItem { Text = text, Command = new RelayCommand(action) });
@@ -164,7 +185,11 @@ public sealed partial class MainWindow : Window
     {
         ShowAndActivate();
         var devices = App.Hub.Devices.OrderByDescending(d => d.IsConnected).ToList();
-        var list = new ListView { ItemsSource = devices, DisplayMemberPath = nameof(Core.Device.Name), SelectedIndex = devices.Count > 0 ? 0 : -1, MinWidth = 320 };
+        var list = new ListView
+        {
+            ItemsSource = devices, ItemTemplate = (DataTemplate)Application.Current.Resources["DeviceAndStatus"],
+            SelectedIndex = devices.Count > 0 ? 0 : -1, MinWidth = 280,
+        };
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,

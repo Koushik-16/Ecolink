@@ -45,7 +45,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Connect my devices to each other" />
-                    <TextBlock Style="{StaticResource SecondaryText}" Text="Devices paired with this PC also connect directly, without another code. To separate two devices, remove one on the other." />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="Devices paired with this PC also connect to each other, without another code. To separate two devices, remove one on the other." />
                 </StackPanel>
                 <ToggleSwitch
                     x:Name="IntroductionSwitch"
@@ -90,7 +90,7 @@
                     <TextBlock Text="Lock this PC when a device is gone" />
                     <TextBlock Style="{StaticResource SecondaryText}" Text="About 40 seconds after it lost the connection, for example because you took it with you." />
                 </StackPanel>
-                <ComboBox x:Name="AwayDevice" Grid.Column="1" MinWidth="160" VerticalAlignment="Center" AutomationProperties.Name="Lock this PC when a device is gone" SelectionChanged="OnAwayDevice" />
+                <ComboBox x:Name="AwayDevice" Grid.Column="1" MinWidth="160" MaxWidth="240" VerticalAlignment="Center" AutomationProperties.Name="Lock this PC when a device is gone" SelectionChanged="OnAwayDevice" />
             </Grid>
             <Grid Style="{StaticResource Card}">
                 <Grid.ColumnDefinitions>

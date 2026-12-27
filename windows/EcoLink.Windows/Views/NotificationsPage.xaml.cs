@@ -42,11 +42,12 @@ public sealed partial class NotificationsPage : Page
         {
             _notifications.Items.CollectionChanged += OnChanged;
             Quiet.IsOn = _notifications.IsQuiet;
-            var from = App.Hub.Devices.Select(d => d.Name).Prepend(AllDevices).ToList();
-            if (From.ItemsSource is not List<string> old || !old.SequenceEqual(from))
+            var from = App.Hub.Devices.Select(d => new Sender(d, d.Label)).Prepend(new Sender(null, "All devices")).ToList();
+            if (From.ItemsSource is not List<Sender> old || !old.SequenceEqual(from))
             {
+                var chosen = (From.SelectedItem as Sender)?.Device;
                 From.ItemsSource = from;
-                From.SelectedIndex = 0;
+                From.SelectedItem = from.Find(f => f.Device == chosen) ?? from[0];
             }
             Update();
         };
@@ -61,7 +62,7 @@ public sealed partial class NotificationsPage : Page
         var search = Search.Text.Trim();
         bool Matches(string text) => text.Contains(search, StringComparison.CurrentCultureIgnoreCase);
         var cards = _notifications.Items
-            .Where(i => From.SelectedItem is not string name || name == AllDevices || i.Device.Name == name)
+            .Where(i => From.SelectedItem is not Sender { Device: { } from } || i.Device == from)
             .Where(i => search.Length == 0 || Matches(i.Info.Title) || Matches(i.Info.Text) || Matches(i.Source))
             .Select(i => _known.GetValue(i, item => new NotificationCard(item))).ToList();
         ClearButton.IsEnabled = cards.Count > 0;
@@ -69,7 +70,8 @@ public sealed partial class NotificationsPage : Page
         Empty.Visibility = cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private const string AllDevices = "All devices";
+    /// <summary>One device, or all.</summary>
+    public sealed record Sender(Device? Device, string Label);
 
     private void OnFrom(object sender, SelectionChangedEventArgs e) => Update();
     private void OnQuiet(object sender, RoutedEventArgs e) => _notifications.IsQuiet = Quiet.IsOn;

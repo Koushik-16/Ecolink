@@ -258,9 +258,9 @@ public sealed class FeatureTests : HubTest
         hub.Devices.Count == others && hub.Devices.All(d => d.IsConnected) && hub.Devices[0].Name == "Desk";
 
     [Fact]
-    public void SixDevicesWorkAtTheSameTime()
+    public void FourteenDevicesWorkAtTheSameTime()
     {
-        const int count = 6;
+        const int count = 14;
         var pc = Open("Desk", DeviceKind.Pc);
         var phones = Enumerable.Range(0, count)
             .Select(i => Open($"Mobile {i}", i % 2 == 0 ? DeviceKind.Phone : DeviceKind.Tablet)).ToList();
@@ -318,13 +318,14 @@ public sealed class FeatureTests : HubTest
     [Fact]
     public void DevicesThatWaitForEachOtherDoNotDeadlock()
     {
+        const int count = 14;
         var pc = Open("Desk", DeviceKind.Pc, FreePort());
-        var phones = Enumerable.Range(0, 5).Select(i => Open($"Mobile {i}", DeviceKind.Phone, FreePort())).ToList();
+        var phones = Enumerable.Range(0, count).Select(i => Open($"Mobile {i}", DeviceKind.Phone, FreePort())).ToList();
         foreach (var phone in phones)
         {
             Result(phone.PairAsync(pc.ShowCode(TimeSpan.FromMinutes(1)).Text).ContinueWith(t => t.IsCompletedSuccessfully));
         }
-        WaitUntil(() => pc.Devices.Count(d => d.IsConnected) == 5 && phones.All(p => IsComplete(p, 5)), "connected");
+        WaitUntil(() => pc.Devices.Count(d => d.IsConnected) == count && phones.All(p => IsComplete(p, count)), "connected");
 
         for (var round = 0; round < 4; round++)
         {
@@ -340,7 +341,7 @@ public sealed class FeatureTests : HubTest
             WaitUntil(() => questions.All(q => q.IsCompleted), $"answers in round {round}");
             Assert.True(questions.Count(q => q.IsCompletedSuccessfully) > 0 || round == 3);
             Assert.All(questions.Where(q => q.IsFaulted), q => Assert.IsAssignableFrom<CoreException>(q.Exception!.InnerException));
-            WaitUntil(() => pc.Devices.All(d => d.IsConnected) && phones.All(p => IsComplete(p, 5)), $"connected after round {round}");
+            WaitUntil(() => pc.Devices.All(d => d.IsConnected) && phones.All(p => IsComplete(p, count)), $"connected after round {round}");
         }
     }
 
@@ -371,6 +372,17 @@ public sealed class FeatureTests : HubTest
         until = DateTime.UtcNow.AddSeconds(1);
         WaitUntil(() => DateTime.UtcNow > until, "a second");
         Assert.All(devices, d => Assert.Single(d.Devices));
+    }
+
+    [Fact]
+    public void DevicesWithTheSameNameCanBeToldApart()
+    {
+        Device New(string id, string name, string model) => new(new PeerRecord(id, name, DeviceKind.Phone, model, [], [], [], 0, [], [], []));
+        Device[] devices = [New("a", "Galaxy", "A56"), New("b", "Pocket", "X"), New("c", "Galaxy", "S24"), New("d", "Galaxy", "A56")];
+        Device.SetLabels(devices);
+        Assert.Equal(["Galaxy (A56)", "Pocket", "Galaxy (S24)", "Galaxy (A56) 2"], devices.Select(d => d.Label));
+        Device.SetLabels(devices[..2]);
+        Assert.Equal(["Galaxy", "Pocket"], devices[..2].Select(d => d.Label));
     }
 
     [Fact]

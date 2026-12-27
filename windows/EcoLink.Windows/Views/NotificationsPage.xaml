@@ -8,15 +8,13 @@
         <StackPanel Style="{StaticResource PageContent}">
             <Grid>
                 <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Notifications" />
-                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="16">
-                    <ToggleSwitch x:Name="Quiet" MinWidth="0" AutomationProperties.Name="Do not disturb" OffContent="Pop-ups on" OnContent="Do not disturb" Toggled="OnQuiet" />
-                    <Button x:Name="ClearButton" Click="OnClear" Content="Clear all" />
-                </StackPanel>
+                <ToggleSwitch x:Name="Quiet" MinWidth="0" HorizontalAlignment="Right" AutomationProperties.Name="Do not disturb" OffContent="Pop-ups on" OnContent="Do not disturb" Toggled="OnQuiet" />
             </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <local:WrapRow>
                 <AutoSuggestBox x:Name="Search" Width="280" PlaceholderText="Search" QueryIcon="Find" TextChanged="OnSearch" />
-                <ComboBox x:Name="From" MinWidth="180" AutomationProperties.Name="Device" SelectionChanged="OnFrom" />
-            </StackPanel>
+                <ComboBox x:Name="From" MinWidth="180" MaxWidth="280" AutomationProperties.Name="Device" DisplayMemberPath="Label" SelectionChanged="OnFrom" />
+                <Button x:Name="ClearButton" Click="OnClear" Content="Clear all" />
+            </local:WrapRow>
             <ItemsRepeater x:Name="List">
                 <ItemsRepeater.Layout><StackLayout Spacing="8" /></ItemsRepeater.Layout>
                 <ItemsRepeater.ItemTemplate>

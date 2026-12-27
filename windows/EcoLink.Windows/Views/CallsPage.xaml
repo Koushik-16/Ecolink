@@ -16,7 +16,7 @@
             <ColumnDefinition />
         </Grid.ColumnDefinitions>
         <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Phone" />
-        <ComboBox x:Name="Phones" Grid.Column="1" MinWidth="200" HorizontalAlignment="Right" AutomationProperties.Name="Phone" DisplayMemberPath="Name" SelectionChanged="OnPhoneChanged" />
+        <ComboBox x:Name="Phones" Grid.Column="1" MinWidth="200" MaxWidth="280" HorizontalAlignment="Right" AutomationProperties.Name="Phone" ItemTemplate="{StaticResource DeviceChoice}" SelectionChanged="OnPhoneChanged" />
         <InfoBar x:Name="Hint" Grid.Row="1" Grid.ColumnSpan="2" IsClosable="False">
             <InfoBar.ActionButton>
                 <Button x:Name="AskButton" Click="OnAsk" Content="Ask on the phone" />

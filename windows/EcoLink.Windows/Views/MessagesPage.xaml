@@ -91,7 +91,7 @@
                     <DataTemplate x:DataType="core:PhoneNumber"><TextBlock Text="{x:Bind Label}" /></DataTemplate>
                 </AutoSuggestBox.ItemTemplate>
             </AutoSuggestBox>
-                <ComboBox x:Name="Phones" Grid.Column="1" MinWidth="140" AutomationProperties.Name="Send with" DisplayMemberPath="Name" SelectionChanged="OnPhone" ToolTipService.ToolTip="The phone that sends the message" />
+                <ComboBox x:Name="Phones" Grid.Column="1" MinWidth="140" MaxWidth="220" AutomationProperties.Name="Send with" ItemTemplate="{StaticResource DeviceChoice}" SelectionChanged="OnPhone" ToolTipService.ToolTip="The phone that sends the message" />
             </Grid>
             <ScrollViewer x:Name="Scroller" Grid.Row="1">
                 <StackPanel Spacing="8">

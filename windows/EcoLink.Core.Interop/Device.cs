@@ -9,11 +9,30 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     public DeviceKind Kind { get; private set; } = record.Kind;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Description))]
+    [NotifyPropertyChangedFor(nameof(Title))]
     public partial string Name { get; private set; } = record.Name;
 
+    /// <summary>The name for lists to choose from. It differs from every other one, also if two devices have the same name.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Description))]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    public partial string Label { get; private set; } = record.Name;
+
+    /// <summary>Two devices of the same model often have the same name.</summary>
+    internal static void SetLabels(IEnumerable<Device> devices)
+    {
+        foreach (var named in devices.GroupBy(d => d.Name))
+        {
+            var isAlone = !named.Skip(1).Any();
+            foreach (var same in named.GroupBy(d => isAlone ? d.Name : d.Description))
+            {
+                var number = 0;
+                foreach (var device in same) device.Label = ++number == 1 ? same.Key : $"{same.Key} {number}";
+            }
+        }
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title))]
     public partial string Model { get; private set; } = record.Model;
 
     [ObservableProperty]
@@ -127,7 +146,10 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     [ObservableProperty]
     public partial PhoneBookInfo? PhoneBook { get; internal set; }
 
-    public string Description => Model.Length == 0 || Model == Name ? Name : $"{Name} ({Model})";
+    /// <summary>With the model, and different from every other device.</summary>
+    public string Title => Label == Name ? Description : Label;
+
+    private string Description => Model.Length == 0 || Model == Name ? Name : $"{Name} ({Model})";
 
     public string StatusText => IsCalling ? "Calling…" : IsPaused ? "Disconnected by you" : (IsConnected, LastSeen) switch
     {

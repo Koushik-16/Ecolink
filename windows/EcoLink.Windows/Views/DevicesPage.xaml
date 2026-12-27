@@ -76,15 +76,21 @@
                                     </Grid.ColumnDefinitions>
                                     <FontIcon FontSize="28" Glyph="{x:Bind local:DevicesPage.Glyph(Kind)}" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Description, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" MaxLines="3" Text="{x:Bind Title, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition />
+                                            </Grid.ColumnDefinitions>
                                             <Ellipse
                                                 Width="8"
                                                 Height="8"
+                                                Margin="0,4,6,0"
+                                                VerticalAlignment="Top"
                                                 Fill="{ThemeResource SystemFillColorSuccessBrush}"
                                                 Visibility="{x:Bind IsConnected, Mode=OneWay}" />
-                                            <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind StatusText, Mode=OneWay}" />
-                                        </StackPanel>
+                                            <TextBlock Grid.Column="1" Style="{StaticResource SecondaryText}" Text="{x:Bind StatusText, Mode=OneWay}" />
+                                        </Grid>
                                         <TextBlock
                                             AutomationProperties.Name="{x:Bind local:DevicesPage.BatteryLabel(BatteryText), Mode=OneWay}"
                                             Style="{StaticResource SecondaryText}"

@@ -10,7 +10,7 @@
     xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
     IgnorableNamespaces="uap uap3 uap7 desktop desktop2 com rescap">
-  <Identity Name="EcoLink" Publisher="CN=EcoLink" Version="0.2.1.0" />
+  <Identity Name="EcoLink" Publisher="CN=EcoLink" Version="0.2.2.0" />
   <Properties>
     <DisplayName>EcoLink</DisplayName>
     <PublisherDisplayName>EcoLink</PublisherDisplayName>

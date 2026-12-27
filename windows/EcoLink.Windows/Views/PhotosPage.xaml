@@ -14,7 +14,7 @@
             <Grid>
                 <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Photos" />
                 <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">
-                    <ComboBox x:Name="Devices" MinWidth="160" AutomationProperties.Name="Device" DisplayMemberPath="Name" SelectionChanged="OnDevice" />
+                    <ComboBox x:Name="Devices" MinWidth="160" MaxWidth="240" AutomationProperties.Name="Device" ItemTemplate="{StaticResource DeviceChoice}" SelectionChanged="OnDevice" />
                     <Button Click="OnRefresh" Content="Refresh" />
                 </StackPanel>
             </Grid>
