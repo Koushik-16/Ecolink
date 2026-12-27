@@ -1,18 +1,32 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
-    <Platforms>x64</Platforms>
-    <Platform Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">x64</Platform>
-    <PlatformTarget>x64</PlatformTarget>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Version>0.3.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.2</Version>
     <!-- Source Link rejects the SHA-256 commit ids of this repository. -->
     <EnableSourceLink>false</EnableSourceLink>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
   </PropertyGroup>
+
+  <!-- x64 or ARM64. Another one than that of this computer: -p:Platform=ARM64 -->
+  <PropertyGroup>
+    <ForLinux>$([MSBuild]::IsOSPlatform('Linux'))</ForLinux>
+    <Platforms>x64;ARM64</Platforms>
+    <Platform Condition="('$(Platform)' == '' Or '$(Platform)' == 'AnyCPU') And '$(ForLinux)' == 'true' And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">ARM64</Platform>
+    <Platform Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <PlatformTarget>$(Platform)</PlatformTarget>
+    <Architecture>$(Platform.ToLowerInvariant())</Architecture>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ForLinux)' != 'true'">
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <RuntimeIdentifier>win-$(Architecture)</RuntimeIdentifier>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ForLinux)' == 'true'">
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-$(Architecture)</RuntimeIdentifier>
+  </PropertyGroup>
+
   <!-- Published files must not contain the folder names of the PC that built them. -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>

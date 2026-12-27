@@ -298,7 +298,7 @@ internal sealed class PhoneDrive : IDisposable
         return kept;
     }
 
-    private static DateTime TimeOf(FileEntry file) => file.ModifiedMs > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(file.ModifiedMs).UtcDateTime : DateTime.UnixEpoch;
+    private static DateTime TimeOf(FileEntry file) => file.ModifiedMs > 0 ? Format.Date(file.ModifiedMs).UtcDateTime : DateTime.UnixEpoch;
 
     private static void Answer(in CloudFiles.CallbackInfo info, List<FileEntry> files)
     {

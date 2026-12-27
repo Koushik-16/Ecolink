@@ -33,8 +33,8 @@ public sealed class FolderSyncTests : HubTest
         var target = Path.Combine(_root, "copies");
         var longName = new string('ä', 110) + ".txt";
         Write(trip, "a.txt", "one");
-        Write(trip, @"day 1\b.txt", "two");
-        Write(trip, @"day 2\b.txt", "2.0");
+        Write(trip, "day 1/b.txt", "two");
+        Write(trip, "day 2/b.txt", "2.0");
         Write(trip, longName, "long");
         Directory.CreateDirectory(target);
         File.WriteAllText(Path.Combine(target, "a.txt"), "the user's own file");
@@ -44,8 +44,8 @@ public sealed class FolderSyncTests : HubTest
         Assert.StartsWith("4 files copied", folder.Status);
         Assert.Equal("the user's own file", Read(target, "a.txt"));
         Assert.Equal("one", Read(target, "a (2).txt"));
-        Assert.Equal("two", Read(target, @"day 1\b.txt"));
-        Assert.Equal("2.0", Read(target, @"day 2\b.txt"));
+        Assert.Equal("two", Read(target, "day 1/b.txt"));
+        Assert.Equal("2.0", Read(target, "day 2/b.txt"));
         Assert.Empty(pc.Transfers.Items);
         Assert.Empty(Directory.GetFiles(pc.DownloadFolder));
         Check(pc, folder);
@@ -53,19 +53,19 @@ public sealed class FolderSyncTests : HubTest
 
         // Changed there: replaced. Changed on both sides: both stay.
         Write(trip, "a.txt", "one, new");
-        Write(trip, @"day 1\b.txt", "two, new");
-        Write(target, @"day 1\b.txt", "changed on the PC");
+        Write(trip, "day 1/b.txt", "two, new");
+        Write(target, "day 1/b.txt", "changed on the PC");
         Check(pc, folder);
         Assert.Equal("one, new", Read(target, "a (2).txt"));
-        Assert.Equal("changed on the PC", Read(target, @"day 1\b.txt"));
-        Assert.Equal("two, new", Read(target, @"day 1\b (from Pocket).txt"));
+        Assert.Equal("changed on the PC", Read(target, "day 1/b.txt"));
+        Assert.Equal("two, new", Read(target, "day 1/b (from Pocket).txt"));
 
         // Deleting is never passed on, and a deleted copy does not come back.
-        File.Delete(Path.Combine(target, @"day 2\b.txt"));
+        File.Delete(Path.Combine(target, "day 2/b.txt"));
         File.Delete(Path.Combine(trip, "a.txt"));
         pc.Restart();
         WaitUntil(() => pc.Sync.Folders[0].Status.StartsWith("Up to date") && !folder.IsRunning, "check after a restart");
-        Assert.False(File.Exists(Path.Combine(target, @"day 2\b.txt")));
+        Assert.False(File.Exists(Path.Combine(target, "day 2/b.txt")));
         Assert.True(File.Exists(Path.Combine(target, "a (2).txt")));
 
         // New files while the device was away.
@@ -82,12 +82,12 @@ public sealed class FolderSyncTests : HubTest
         var (pc, phone) = Pair();
         var music = Path.Combine(_root, "Music");
         Write(music, "a.mp3", "one");
-        Write(music, @"album\b.mp3", "two");
+        Write(music, "album/b.mp3", "two");
         var folder = pc.Sync.AddToDevice(pc.Devices[0], music);
         WaitUntil(() => !folder.IsRunning, "first copy");
         var there = Path.Combine(phone.DownloadFolder, "Music");
         Assert.Equal("one", Read(there, "a.mp3"));
-        Assert.Equal("two", Read(there, @"album\b.mp3"));
+        Assert.Equal("two", Read(there, "album/b.mp3"));
         Assert.Empty(pc.Transfers.Items);
 
         Write(music, "c.mp3", "three");
@@ -104,12 +104,12 @@ public sealed class FolderSyncTests : HubTest
     public void ManyFilesWithTheSameNameArriveInTheirPlaces()
     {
         var (pc, phone) = Pair();
-        for (var i = 0; i < 60; i++) Write(phone.DownloadFolder, $@"All\{i % 10}\{i / 10}\same.txt", $"{i:000}");
+        for (var i = 0; i < 60; i++) Write(phone.DownloadFolder, $"All/{i % 10}/{i / 10}/same.txt", $"{i:000}");
         var target = Path.Combine(_root, "copies");
         var folder = pc.Sync.AddFromDevice(pc.Devices[0], "All", "All", target);
         WaitUntil(() => !folder.IsRunning, "copied");
         Assert.StartsWith("60 files copied", folder.Status);
-        for (var i = 0; i < 60; i++) Assert.Equal($"{i:000}", Read(target, $@"{i % 10}\{i / 10}\same.txt"));
+        for (var i = 0; i < 60; i++) Assert.Equal($"{i:000}", Read(target, $"{i % 10}/{i / 10}/same.txt"));
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class FolderSyncTests : HubTest
         pc.Sync.AddToDevice(device, path);
         Assert.NotNull(pc.Sync.FindProblem(device, false, "images", Path.Combine(path, "Photos")));
         Assert.NotNull(pc.Sync.FindProblem(device, true, "", path.ToUpperInvariant()));
-        Assert.NotNull(pc.Sync.FindProblem(device, true, "", @"C:\"));
+        Assert.NotNull(pc.Sync.FindProblem(device, true, "", Path.GetPathRoot(_root)!));
         Assert.Null(pc.Sync.FindProblem(device, false, "images", path + " 2"));
     }
 
@@ -133,5 +133,9 @@ public sealed class FolderSyncTests : HubTest
     [InlineData(@"..\..\x.txt", "x.txt")]
     [InlineData("con.txt", "_con.txt")]
     [InlineData(".hidden ", "hidden")]
+    [InlineData("invoice\u202Efdp.exe", "invoice_fdp.exe")]
+    [InlineData("nul .txt", "_nul .txt")]
+    [InlineData("com¹.txt", "_com¹.txt")]
+    [InlineData("CONOUT$", "_CONOUT$")]
     public void NamesFromDevicesAreMadeSafe(string name, string expected) => Assert.Equal(expected, FolderSync.SafeName(name));
 }

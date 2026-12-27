@@ -1,14 +1,40 @@
 # Features
 
-**A** = Android phone or tablet, **PC** = Windows 11. Features need the permission that belongs to them; see
-[Data and privacy](../PRIVACY.md#permissions-on-android). What cannot work is listed under
-[Limitations](LIMITATIONS.md).
+[← Overview](../README.md) · [How to use](USER-GUIDE.md) · **Features** · [Limitations](LIMITATIONS.md)
+
+Features need the permission that belongs to them; see [Data and privacy](../PRIVACY.md#permissions-on-android).
+
+## What works on which system
+
+| | Android | Windows | Linux |
+| --- | :---: | :---: | :---: |
+| Pair, connect by itself, any hotspot, ways through other devices | ✅ | ✅ | ✅ |
+| Send and receive files and folders, keep folders in step | ✅ | ✅ | ✅ |
+| Look through another device, photos with previews | ✅ | ✅ | ✅ |
+| Clipboard with history | ✅ ¹ | ✅ | ✅ |
+| See and answer notifications of a phone | ✅ | ✅ | ✅ |
+| Calls, contacts and recent calls of a phone | ✅ | ✅ | ✅ |
+| Text messages of a phone | ✅ | ✅ | ✅ |
+| See and control the screen of an Android device | ✅ ² | ✅ | ✅ |
+| Hear another device, control its music | ✅ | ✅ | ✅ |
+| Be controlled: touchpad, keyboard, commands, volume | – | ✅ | ✅ ³ |
+| Show its own notifications on other devices | ✅ | ✅ | – |
+| Files of a phone in the file manager | – | ✅ | – |
+| Bluetooth as a way, ringing over Bluetooth | ✅ | ✅ | – |
+| Move Bluetooth headphones | ✅ ⁴ | ✅ | – |
+| Switch features on and off, notices with solutions, connection map | ✅ | ✅ | ✅ |
+
+¹ Sending needs a tap, because Android lets no app read the clipboard in the background. ² Seeing yes; control needs a PC.
+³ The desktop must allow it: GNOME and KDE Plasma do. ⁴ Moves the sound, not the headphones.
 
 ## Devices
 
-- Pair by QR code, without an account. The PC can introduce its Android devices to each other, so that not every pair
-  has to be scanned.
-- Groups of up to 15 devices.
+- Pair by QR code, without an account. A PC can introduce its devices to each other, so that not every pair has to be scanned.
+- Groups of up to 15 devices, with any number of PCs, Windows and Linux mixed.
+- A map shows how everything is connected: directly, over Bluetooth or through another device, and in which direction files move.
+- Turn off what you do not use: 14 groups of features, on each device for itself. The others then no longer show it.
+- Notices say what is wrong, with possible causes and buttons that fix it: firewall, Bluetooth, VPN, missing permissions, weak
+  connection, full storage.
 - A home page with all devices, their battery and connection, and a control panel for each one that shows only what the
   two can do together.
 - Works in any Wi-Fi, or on the hotspot of any one device: PC, tablet or phone. It needs no internet.
@@ -31,7 +57,7 @@
 - Look through photos, videos, music and chosen folders of another device, with previews and a gallery.
 - Choose the folder for received files.
 - Ask the phone to take a photo; it arrives as a file.
-- On the PC: files of a device in Windows Explorer (read only), and **Send to > EcoLink**. Both are off at first.
+- On Windows: files of a device in Windows Explorer (read only), and **Send to > EcoLink**. Both are off at first.
 - Web links that a device sends open in the browser of the PC.
 - Send new photos automatically. Keep folders in step.
 
@@ -56,7 +82,7 @@ EcoLink can also be the phone app of an Android phone:
 - Read conversations of the phone and answer from the PC or tablet, with a choice of SIM card. Pictures in messages are
   shown (edition from this repository).
 - See notifications of another device, answer or remove them, with rules for each app.
-- See notifications of the PC on phone and tablet (off at first), and dismiss them there.
+- See notifications of a Windows PC on phone and tablet (off at first), and dismiss them there.
 - Control music and videos that play on another device, and choose between several players.
 
 ## Screens, cameras and control
@@ -81,7 +107,7 @@ Off until the user of the PC allows it for that device.
 
 - Hear the sound or the microphone of another device.
 - Speaker and microphone are chosen so that devices next to each other make no echo.
-- One pair of Bluetooth headphones for all: EcoLink offers to send the sound to the device that has them. A PC can
+- One pair of Bluetooth headphones for all: EcoLink offers to send the sound to the device that has them. A Windows PC can
   also release and connect them by itself.
 - Sound from other devices pauses while the phone rings or has a call.
 
@@ -96,27 +122,35 @@ Off until the user of the PC allows it for that device.
 
 ## What has been tested
 
-EcoLink is young. This is the honest state of version 0.2.2:
+EcoLink is young. This is the honest state of version 0.3.0:
 
-| | State |
+| Automatic tests | |
 | --- | --- |
-| Core: pairing, connecting, transfers, Bluetooth link, disconnecting, moving to another network, ways through other devices, changes of the way under load, 15 devices that all come back at once, encrypted database | 88 automatic tests |
-| Post-quantum key exchange | Automatic tests, also with lost packets, and connections with OpenSSL 4.1.0 in both directions. PC, phone and tablet connected with each other after the update from 0.1.0, still paired |
-| Android: logic and screens, each screen in six sizes from a small phone to a tablet, also with 14 other devices | 313 automatic tests |
-| Two phones, a tablet and a PC on the hotspot of one of the phones | Tried on the devices: all connected with each other, answers after 3 to 15 ms |
-| Two networks at once | Tried: a phone on the router and one with a hotspot, connected through a tablet with Bluetooth. Through a PC or without Bluetooth: automatic tests only |
-| Hotspot of a PC or a tablet | Automatic tests only, **not yet tried** |
-| PC, vivo T2 Pro 5G (Android 15), Samsung Galaxy A56 and Tab S9 FE (Android 17) connected together | Tried on the devices |
-| Recent calls, conversations and video previews on another device, watching the screen of a phone on the tablet | Tried on the devices |
-| Staying connected while locked | Phone and tablet locked for over 3 minutes with a cable attached: no interruption. A long test on battery is still open |
-| Calls, conferences, reminders, screening of callers, text messages, remote control, sharing headphones, Bluetooth link between real devices | Written and checked by automatic tests where possible, **not yet tried enough on real devices** |
+| Shared core: pairing, connecting, transfers, Bluetooth link, several PCs, ways through other devices, changes of the way under load, 15 devices that all come back at once, strangers in the network, encrypted database | 95 tests |
+| PC apps: files, folders, clipboard, messages, calls with two phones, several PCs, switches, notices, control of the PC, damaged and hostile data | 118 tests on Windows, 116 of them also on Linux |
+| Linux app: each page and its services | 10 tests |
+| Android app: logic and screens, each screen in six sizes from a small phone to a tablet, also with 14 other devices | 370 tests in each of its two editions |
 
-| Windows | State |
+| Tried on real devices | |
 | --- | --- |
-| Files with pause and resume, folders, clipboard, messages, calls with two phones, disconnecting, ways through other devices, commands and control of the PC | 77 automatic tests |
-| Files in Windows Explorer, commands, volume and sound outputs, ping, pictures in messages, choice of SIM, input from a device | Tried with a simulated phone, **not yet with a real one** |
-| Pen, sleep and shut down by command, locking when a device leaves, notifications of the PC | Written, **not yet tried** |
-| Pairing, reconnecting, recent calls, photos with previews | Tried with a real phone and tablet |
-| Bluetooth link to a real phone, switching headphones, sound while mirroring, blocking and deleting from the PC, choice of the video format | Written, **not yet tried on real devices** |
+| PC, vivo T2 Pro 5G (Android 15), Samsung Galaxy A56 and Tab S9 FE (Android 17) connected with each other | ✅ |
+| 0.3.0 on the vivo and the tablet together with 0.2.2 on the PC, all connected directly: answers after 7 to 10 ms | ✅ |
+| All of them on the hotspot of a phone, also without internet: answers after 3 to 15 ms | ✅ |
+| A tablet on the hotspot of the PC, while the PC is on the hotspot of a phone: all connected directly | ✅ With 0.2.2, just before 0.3.0 |
+| Two networks at once, connected through a tablet with Bluetooth | ✅ |
+| 100 MB from the vivo to the tablet with 0.3.0, over a hotspot: complete and unchanged | ✅ |
+| Turning features off and on with 0.3.0: the other device shows it at once | ✅ |
+| Recent calls, conversations, photos and videos with previews, the screen of a phone on the tablet | ✅ |
+| Staying connected while locked | ✅ 3 minutes with a cable attached. A long test on battery is still open |
+| Windows and Linux together, 100 MB in both directions at once, restart of each side, and Linux with version 0.2.2 | ✅ On one computer, with Linux inside WSL 2. **Not yet on a separate Linux PC** |
+
+| Not yet tried enough | |
+| --- | --- |
+| **Windows on ARM and Linux on ARM** | Built, and every file checked for the right processor. **Never started**, because no such PC was here |
+| Several PCs with phones and tablets | Automatic tests only |
+| Hotspot of a tablet | Automatic tests only |
+| Calls, conferences, reminders, text messages, remote control, sharing headphones, Bluetooth link between real devices | Written and tested automatically where possible |
+| Windows: files in Explorer, commands, volume, input from a phone | With a simulated phone |
+| Windows: pen, sleep and shut down by command, locking when a device leaves, notifications of the PC | Written only |
 
 If something fails, please [open an issue](https://github.com/Koushik-16/Ecolink/issues) without personal data.

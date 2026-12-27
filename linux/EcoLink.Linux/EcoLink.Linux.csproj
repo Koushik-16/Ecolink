@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>ecolink</AssemblyName>
+    <RootNamespace>EcoLink.Linux</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- The app only runs on Linux. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <!-- scripts/package.sh: one folder with .NET inside, so that nothing has to be installed. -->
+  <PropertyGroup Condition="'$(Package)' == 'true'">
+    <SelfContained>true</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
+    <PackageReference Include="Tmds.DBus" Version="0.95.2" />
+    <ProjectReference Include="..\..\windows\EcoLink.Core.Interop\EcoLink.Core.Interop.csproj" />
+    <InternalsVisibleTo Include="EcoLink.Linux.Tests" />
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+</Project>

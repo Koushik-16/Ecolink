@@ -1,0 +1,46 @@
+<Window
+    x:Class="EcoLink.Linux.MainWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:EcoLink.Linux"
+    Title="EcoLink"
+    Width="1040"
+    Height="720"
+    MinWidth="360"
+    MinHeight="420"
+    Background="{DynamicResource PageBrush}"
+    Icon="avares://ecolink/Assets/EcoLink.png">
+    <Panel>
+        <Grid x:Name="Main" ColumnDefinitions="Auto,*" IsVisible="False">
+            <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,1,0">
+                <ListBox x:Name="Navigation" Width="200" Padding="4,8" Background="Transparent" SelectionChanged="OnNavigated">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="local:PageItem">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding Title}">
+                                <PathIcon Data="{Binding Icon}" />
+                                <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="2" Classes="secondary" IsVisible="{Binding Badge, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding Badge}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
+            <ContentControl x:Name="PagePlace" Grid.Column="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+        </Grid>
+        <StackPanel x:Name="Startup" MaxWidth="480" Margin="24" VerticalAlignment="Center" Spacing="12">
+            <ProgressBar x:Name="StartupBar" IsIndeterminate="True" />
+            <TextBlock x:Name="StartupText" HorizontalAlignment="Center" Text="Starting…" TextWrapping="Wrap" />
+            <Button x:Name="FreshButton" HorizontalAlignment="Center" Click="OnStartFresh" Content="Start with empty data" IsVisible="False" />
+        </StackPanel>
+        <!-- Questions and codes appear above the page, inside the window. -->
+        <Panel x:Name="Cover" Background="#80000000" IsVisible="False">
+            <Border MaxWidth="520" Margin="16" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="card">
+                <DockPanel>
+                    <TextBlock x:Name="DialogTitle" Margin="0,0,0,12" Classes="section" DockPanel.Dock="Top" TextWrapping="Wrap" />
+                    <WrapPanel x:Name="DialogButtons" Margin="0,16,0,0" HorizontalAlignment="Right" DockPanel.Dock="Bottom" ItemSpacing="8" LineSpacing="8" />
+                    <ScrollViewer x:Name="DialogContent" HorizontalScrollBarVisibility="Disabled" />
+                </DockPanel>
+            </Border>
+        </Panel>
+    </Panel>
+</Window>

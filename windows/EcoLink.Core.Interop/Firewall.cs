@@ -14,7 +14,8 @@ public static class Firewall
     private static readonly int[] Profiles = [1, 2, 4]; // domain, private, public
 
     /// <summary>
-    /// Whether <paramref name="program"/> may receive UDP on every network in use now.
+    /// Whether <paramref name="program"/> may receive UDP on every kind of network. One kind is not enough: when a
+    /// device joins the hotspot of this PC, Windows applies another profile, and a rule for only one stops working.
     /// True if the firewall cannot be read, so that nobody is warned without reason.
     /// </summary>
     public static bool Allows(string program)
@@ -22,7 +23,6 @@ public static class Firewall
         try
         {
             dynamic policy = Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2", throwOnError: true)!)!;
-            int active = policy.CurrentProfileTypes;
             int allowed = 0, blocked = 0;
             foreach (var rule in policy.Rules)
             {
@@ -33,8 +33,7 @@ public static class Firewall
                 if (rule.Action == Block) blocked |= (int)rule.Profiles;
                 else allowed |= (int)rule.Profiles;
             }
-            return Profiles.Where(p => (active & p) != 0)
-                .All(p => !policy.FirewallEnabled[p] || ((allowed & ~blocked) & p) != 0);
+            return Profiles.All(p => !policy.FirewallEnabled[p] || ((allowed & ~blocked) & p) != 0);
         }
         catch (COMException)
         {
@@ -48,11 +47,13 @@ public static class Firewall
     /// </summary>
     public static async Task<bool> AllowAsync(string program)
     {
-        const string netsh = "netsh advfirewall firewall";
-        var start = new ProcessStartInfo("cmd.exe")
+        // Whole paths and no autorun: this runs as administrator, so it must be exactly these programs.
+        var system = Environment.SystemDirectory;
+        var netsh = $"\"{Path.Combine(system, "netsh.exe")}\" advfirewall firewall";
+        var start = new ProcessStartInfo(Path.Combine(system, "cmd.exe"))
         {
             // The old rules go first, because a blocking rule wins over an allowing one.
-            Arguments = $"/c \"{netsh} delete rule name=all dir=in program=\"{program}\" & " +
+            Arguments = $"/d /c \"{netsh} delete rule name=all dir=in program=\"{program}\" & " +
                         $"{netsh} add rule name=\"EcoLink\" dir=in action=allow protocol=udp " +
                         $"program=\"{program}\" remoteip=localsubnet profile=any\"",
             Verb = "runas",

@@ -92,7 +92,7 @@ public sealed partial class PlayerBar : UserControl
 
     private static string Time(long ms)
     {
-        var time = TimeSpan.FromMilliseconds(ms);
+        var time = TimeSpan.FromMilliseconds(Math.Clamp(ms, 0, 359_999_000));
         return time.TotalHours >= 1 ? $"{time:h\\:mm\\:ss}" : $"{time:m\\:ss}";
     }
 

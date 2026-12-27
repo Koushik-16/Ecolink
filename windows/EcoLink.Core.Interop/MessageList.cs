@@ -55,6 +55,10 @@ public sealed class MessageList
         _hub = hub;
         hub.Removed += Forget;
         hub.MessageReceived += OnMessage;
+        hub.UsesChanged += group =>
+        {
+            if (group == "sms") foreach (var device in hub.Devices) Forget(device);
+        };
         hub.DayChanged += () =>
         {
             foreach (var conversation in Conversations) conversation.ShowNewDay();

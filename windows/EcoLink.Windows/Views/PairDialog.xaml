@@ -18,7 +18,24 @@
                 <Image x:Name="CodeImage" Width="264" Height="264" AutomationProperties.Name="Pairing QR code" />
             </Border>
             <TextBlock x:Name="TimeLeft" HorizontalAlignment="Center" Style="{StaticResource SecondaryText}" />
-            <HyperlinkButton HorizontalAlignment="Center" Click="OnCopy" Content="Copy code as text" />
+            <StackPanel HorizontalAlignment="Center" Orientation="Horizontal">
+                <HyperlinkButton Click="OnCopy" Content="Copy code as text" />
+                <HyperlinkButton Click="OnOtherPc" Content="Connect to another PC" />
+            </StackPanel>
+        </StackPanel>
+        <StackPanel x:Name="OtherPanel" Spacing="12" Visibility="Collapsed">
+            <TextBlock Text="Open EcoLink on the other PC and press Pair a device. Then point the camera of this PC at the code there, or copy the code there and paste it here." TextWrapping="Wrap" />
+            <Button x:Name="ScanButton" Click="OnScan" Content="Scan with the camera of this PC" />
+            <Image x:Name="Seen" MaxHeight="240" AutomationProperties.Name="Picture of the camera" Visibility="Collapsed" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <PasswordBox x:Name="OtherCode" AutomationProperties.Name="Code of the other PC" KeyDown="OnCodeKey" PlaceholderText="Code of the other PC" />
+                <Button x:Name="JoinButton" Grid.Column="1" Click="OnJoin" Content="Connect" Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
+            <TextBlock x:Name="OtherProblem" TextWrapping="Wrap" Visibility="Collapsed" />
         </StackPanel>
         <StackPanel x:Name="DonePanel" Margin="0,24" Spacing="12" Visibility="Collapsed">
             <FontIcon FontSize="48" Foreground="{ThemeResource SystemFillColorSuccessBrush}" Glyph="&#xE930;" />

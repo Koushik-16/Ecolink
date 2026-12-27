@@ -1,51 +1,41 @@
-# EcoLink 0.2.2 for Android and Windows
+# EcoLink 0.3.0
 
 | File | For |
 | --- | --- |
-| `EcoLink-0.2.2-android.apk` | Android 15 or later, 64-bit ARM |
-| `EcoLink-0.2.2-win-x64.exe` | Windows 11, x64 |
-| `SHA256SUMS.txt` | Checksums of both |
-| `THIRD-PARTY-NOTICES.txt` | Licences of the software in the Windows app and the shared core |
+| [`EcoLink-0.3.0-android.apk`](EcoLink-0.3.0-android.apk) | Android 15 or later, 64-bit ARM |
+| [`EcoLink-0.3.0-win-x64.exe`](EcoLink-0.3.0-win-x64.exe) | Windows 11, Intel or AMD |
+| [`EcoLink-0.3.0-win-arm64.exe`](EcoLink-0.3.0-win-arm64.exe) | Windows 11 on ARM |
+| [`EcoLink-0.3.0-linux-x64.deb`](EcoLink-0.3.0-linux-x64.deb) | Ubuntu, Debian, Mint and relatives, Intel or AMD |
+| [`EcoLink-0.3.0-linux-x64.tar.gz`](EcoLink-0.3.0-linux-x64.tar.gz) | Every other Linux with glibc 2.31 or later, Intel or AMD |
+| [`EcoLink-0.3.0-linux-arm64.deb`](EcoLink-0.3.0-linux-arm64.deb) · [`.tar.gz`](EcoLink-0.3.0-linux-arm64.tar.gz) | The same for 64-bit ARM |
+| [`SHA256SUMS.txt`](SHA256SUMS.txt) | Checksums of all files |
+| [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) | Licences of the software in the Windows app and the shared core. The Linux packages contain their own list |
 
-> **Updating from 0.1.0:** update every device. Versions from 0.2.0 on use a post-quantum key exchange and do not connect to 0.1.0.
-> Your devices stay paired.
+**[How to install them, step by step](../docs/INSTALL.md)** · [How to use EcoLink](../docs/USER-GUIDE.md)
 
-New in 0.2.2:
+> [!IMPORTANT]
+> The versions for **ARM PCs** (Windows and Linux) are built and checked, but have never been started on a real device. The Linux
+> version for x64 was tried inside WSL 2 only. Please [tell us](https://github.com/Koushik-16/Ecolink/issues) how it works for you.
 
-- Fixed: when the PC used the hotspot of a phone and shared its own hotspot too, a device on the PC's hotspot could take
-  over the connections of the PC. The others still showed it as connected.
-- A connection that works in one direction only is no longer shown as connected.
-- Groups of up to 15 devices, with a map and lists that stay easy to read.
-- Names no longer overlap or touch the edge in the map of small phones.
+## New in 0.3.0
 
-New in 0.2.1:
+Compared with 0.2.1, the last published version:
 
-- Any device can be the hotspot for all others: PC, tablet or phone.
-- Devices in different networks connect through one that reaches both, and always over the fastest way.
-- Both sides show the same state and response time.
-- Layouts for small phones, large text, landscape and tablets, and for narrow windows on the PC.
-- Status, storage and permissions update by themselves. A lost device is noticed after 12 seconds, a restarted one
-  is usually back within 10.
-- Recent calls can be allowed without making EcoLink the phone app (**Settings > Calls > Recent calls** on the phone).
+- **Linux:** a complete app for x64 and ARM64.
+- **Windows on ARM:** a version of its own.
+- **Up to 15 devices and several PCs:** any number of them, Windows and Linux mixed. Scan the code of the other PC, or paste it.
+- **Your choice:** turn each feature on or off on every device. The others then no longer show it.
+- **Notices that help:** EcoLink says what is wrong, names possible causes, and offers a button that fixes it, for example for the firewall,
+  Bluetooth or a missing permission.
+- **A live map:** see how your devices are connected, directly, over Bluetooth or through another device, and which way files move.
+- **More robust:** works on the hotspot of any device, also without internet, and a device on the hotspot of the PC no longer loses its
+  connection. A connection that has become silent is replaced after 10 instead of 30 seconds. A device that you disconnected stays disconnected
+  after a restart.
+- **More secure:** strangers in the network cannot use up the connections; one damaged message can no longer end the app; received files are
+  treated like downloads; the pairing code is left out of screenshots and recordings.
+- **New documentation** with pictures.
 
-Update every device for the hotspots and the ways through others. Otherwise 0.2.2 works together with 0.2.0 and 0.2.1.
+## Updating
 
-## Check the files
-
-Windows (PowerShell): `Get-FileHash .\EcoLink-0.2.2-win-x64.exe` · Linux and macOS: `sha256sum -c SHA256SUMS.txt`
-
-## Android
-
-1. Open the APK on the phone or tablet, and allow your browser or file manager to install apps.
-2. Google Play Protect may warn, because the app does not come from the Play Store.
-3. For text messages and remote control, Android blocks the permission at first for apps from outside the store. Open the
-   app info of EcoLink, tap ⋮ and choose **Allow restricted settings**.
-4. If the device goes offline while locked, allow EcoLink to run in the background when it asks.
-
-The app is signed with the key of this project. Updates install only if they carry the same signature.
-
-## Windows
-
-The program is **not signed** with a certificate. Windows shows "Windows protected your PC" and an unknown publisher; after
-checking the checksum, choose **More info → Run anyway**. Then allow EcoLink in the Windows firewall for private and public
-networks (Windows often counts a hotspot as public), or your devices will not find the PC.
+Install the new version over the old one; paired devices and settings stay. 0.3.0 also works with 0.2.0 and later, but several PCs
+need it on each PC. Version 0.1.0 is too old and cannot connect any more.

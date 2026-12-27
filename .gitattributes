@@ -1,5 +1,8 @@
 * text=auto
 gradlew text eol=lf
+*.sh text eol=lf
+*.desktop text eol=lf
+linux/packaging/control text eol=lf
 *.bat text eol=crlf
 *.jar binary
 *.webp binary

@@ -119,7 +119,7 @@ public sealed partial class PhotosPage : Page
         Viewer.Visibility = Visibility.Visible;
         CloseButton.Focus(FocusState.Programmatic);
         PhotoName.Text = file.Entry.Name;
-        var time = DateTimeOffset.FromUnixTimeMilliseconds(file.Entry.ModifiedMs).LocalDateTime;
+        var time = Format.Date(file.Entry.ModifiedMs).LocalDateTime;
         PhotoInfo.Text = file.Entry.Size > 0 ? $"{time:g} · {Format.Size(file.Entry.Size)}" : $"{time:g}";
         // The small picture fills the time until the large one arrives.
         Picture.Source = file.Thumbnail;

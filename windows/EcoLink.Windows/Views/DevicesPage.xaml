@@ -17,18 +17,9 @@
                 </Button>
             </Grid>
 
-            <InfoBar
-                x:Name="FirewallBar"
-                Title="Your devices may not reach this PC"
-                IsClosable="False"
-                IsOpen="True"
-                Message="Windows Firewall does not let EcoLink receive connections on this network."
-                Severity="Warning"
-                Visibility="Collapsed">
-                <InfoBar.ActionButton>
-                    <Button x:Name="AllowButton" Click="OnAllow" Content="Allow EcoLink" />
-                </InfoBar.ActionButton>
-            </InfoBar>
+            <local:ProblemsView />
+
+            <local:MapView />
 
             <InfoBar x:Name="CallBar" Severity="Informational" />
 

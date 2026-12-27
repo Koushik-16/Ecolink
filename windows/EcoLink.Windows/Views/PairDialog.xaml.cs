@@ -1,3 +1,4 @@
+using EcoLink.App.Services;
 using EcoLink.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -30,10 +31,12 @@ public sealed partial class PairDialog : ContentDialog
         Closed += (_, _) =>
         {
             _timer.Stop();
+            StopCamera();
             _hub.Paired -= OnPaired;
             _hub.CodeClosed -= OnCodeClosed;
             _hub.NetworkChanged -= ShowNewCode;
             _hub.HideCode();
+            App.Window.HideFromRecordings(false);
         };
     }
 
@@ -74,6 +77,7 @@ public sealed partial class PairDialog : ContentDialog
     {
         _hub.NetworkChanged -= ShowNewCode;
         _timer.Stop();
+        StopCamera();
         DoneText.Text = $"{device.Name} is paired";
         PrimaryButtonText = "";
         CloseButtonText = "Done";
@@ -93,7 +97,9 @@ public sealed partial class PairDialog : ContentDialog
 
     private void Show(UIElement visible)
     {
-        foreach (var panel in new UIElement[] { CodePanel, DonePanel, ProblemText })
+        // Whoever sees the code could pair a device of their own.
+        App.Window.HideFromRecordings(visible == CodePanel);
+        foreach (var panel in new UIElement[] { CodePanel, OtherPanel, DonePanel, ProblemText })
         {
             panel.Visibility = panel == visible ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -103,6 +109,107 @@ public sealed partial class PairDialog : ContentDialog
     {
         args.Cancel = true; // keeps the dialog open
         ShowNewCode();
+    }
+
+    // ---- Another PC --------------------------------------------------------
+
+    private CameraScanner? _camera;
+
+    /// <summary>The own code stays valid meanwhile, so that the other PC can also be the one that scans.</summary>
+    private void OnOtherPc(object sender, RoutedEventArgs e)
+    {
+        _hub.NetworkChanged -= ShowNewCode;
+        _timer.Stop();
+        Show(OtherPanel);
+        OtherCode.Focus(FocusState.Programmatic);
+    }
+
+    private async void OnScan(object sender, RoutedEventArgs e)
+    {
+        StopCamera();
+        ShowOther("");
+        var camera = _camera = new CameraScanner();
+        ScanButton.IsEnabled = false;
+        var source = new SoftwareBitmapSource();
+        var isShowing = false;
+        camera.Seen += picture =>
+        {
+            if (!DispatcherQueue.TryEnqueue(async () =>
+            {
+                using (picture)
+                {
+                    if (isShowing || _camera != camera) return;
+                    isShowing = true;
+                    await source.SetBitmapAsync(picture);
+                    isShowing = false;
+                }
+            })) picture.Dispose();
+        };
+        camera.Found += code => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_camera != camera) return;
+            StopCamera();
+            Join(code);
+        });
+        var problem = await camera.StartAsync();
+        if (_camera != camera) return;
+        if (problem is not null)
+        {
+            StopCamera();
+            ShowOther(problem);
+            return;
+        }
+        Seen.Source = source;
+        Seen.Visibility = Visibility.Visible;
+    }
+
+    private void StopCamera()
+    {
+        _camera?.Dispose();
+        _camera = null;
+        Seen.Visibility = Visibility.Collapsed;
+        ScanButton.IsEnabled = true;
+    }
+
+    private void OnJoin(object sender, RoutedEventArgs e) => Join(OtherCode.Password.Trim());
+
+    private void OnCodeKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key != Windows.System.VirtualKey.Enter) return;
+        e.Handled = true;
+        Join(OtherCode.Password.Trim());
+    }
+
+    private async void Join(string code)
+    {
+        if (code.Length == 0 || !JoinButton.IsEnabled) return;
+        JoinButton.IsEnabled = false;
+        ShowOther("Connecting…");
+        try
+        {
+            await _hub.PairAsync(code);
+            OtherCode.Password = "";
+        }
+        catch (CoreException e)
+        {
+            ShowOther(e switch
+            {
+                CoreException.InvalidCode => "This is not a code of EcoLink. Copy it again on the other PC.",
+                CoreException.OwnCode => "This is the code of this PC. Use the one of the other PC.",
+                CoreException.CodeExpired => "This code is no longer valid. Get a new one on the other PC.",
+                CoreException.Unreachable => "The other PC cannot be reached. Both must be on the same network, and its firewall must allow EcoLink.",
+                CoreException.SecondPc or CoreException.UnsupportedVersion => "Update EcoLink on the other PC. Several PCs need version 0.3 or newer on both.",
+                CoreException.NoNetwork => "This PC is not connected to a network.",
+                _ => $"The PCs could not be paired. {e.Message}",
+            });
+        }
+        JoinButton.IsEnabled = true;
+    }
+
+    private void ShowOther(string text)
+    {
+        OtherProblem.Text = text;
+        OtherProblem.Visibility = DevicesPage.IfText(text);
     }
 
     private void OnCopy(object sender, RoutedEventArgs e)

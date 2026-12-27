@@ -1,0 +1,4 @@
+<Project>
+  <!-- One version and the same settings for all desktop apps. -->
+  <Import Project="..\windows\Directory.Build.props" />
+</Project>

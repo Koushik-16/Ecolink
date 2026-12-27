@@ -9,7 +9,7 @@ public static class ActivityCsv
         var csv = new StringBuilder("Time,Event,Device,Device ID\r\n");
         foreach (var entry in entries)
         {
-            var time = DateTimeOffset.FromUnixTimeMilliseconds(entry.AtMs).ToLocalTime();
+            var time = Format.Date(entry.AtMs).ToLocalTime();
             csv.Append($"{time:yyyy-MM-dd HH:mm:ss zzz},{Field(entry.Kind)},{Field(entry.DeviceName)},{Field(entry.DeviceId)}\r\n");
         }
         return csv.ToString();

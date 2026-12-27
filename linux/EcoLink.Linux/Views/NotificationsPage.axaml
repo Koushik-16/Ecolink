@@ -1,0 +1,48 @@
+<local:PageView
+    x:Class="EcoLink.Linux.Views.NotificationsPage"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.Linux.Views">
+    <DockPanel MaxWidth="900" Margin="24">
+        <WrapPanel Margin="0,0,0,12" DockPanel.Dock="Top" ItemSpacing="12" LineSpacing="8">
+            <TextBlock Classes="title" Text="Notifications" />
+            <ToggleSwitch x:Name="Quiet" Content="Do not pop up" IsCheckedChanged="OnQuiet" OffContent="" OnContent="" />
+            <Button Click="OnDismissAll" Content="Dismiss all" />
+        </WrapPanel>
+        <Panel>
+            <TextBlock x:Name="Empty" Classes="secondary" Text="Notifications of your devices appear here. Allow them in EcoLink on the device." />
+            <ListBox x:Name="List" Background="Transparent" Classes="plain">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="core:NotificationItem">
+                        <Border Classes="card">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                <Image Width="32" Height="32" VerticalAlignment="Top" Source="{Binding Info.IconPng, Converter={x:Static local:Ui.Picture}}" />
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Classes="secondary" Text="{Binding Source}" />
+                                    <TextBlock Classes="strong" Text="{Binding Info.Title}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Info.Text}" TextWrapping="Wrap" />
+                                    <ItemsControl ItemsSource="{Binding Info.Buttons}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel ItemSpacing="8" LineSpacing="8" /></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="core:NotificationButton">
+                                                <Button Click="OnButton" Content="{Binding Title}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock HorizontalAlignment="Right" Classes="secondary" Text="{Binding Time}" />
+                                    <Button HorizontalAlignment="Right" Classes="quiet" Click="OnDismiss" AutomationProperties.Name="Dismiss" ToolTip.Tip="Dismiss"><PathIcon Data="{StaticResource Close}" /></Button>
+                                    <Button HorizontalAlignment="Right" Classes="quiet" Click="OnMute" AutomationProperties.Name="Mute this app" ToolTip.Tip="Turn pop-ups of this app on or off"><PathIcon Data="{StaticResource Bell}" /></Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Panel>
+    </DockPanel>
+</local:PageView>

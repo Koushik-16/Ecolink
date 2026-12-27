@@ -5,6 +5,9 @@ using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
+// Libraries come from Windows or from inside EcoLink, never from the current folder or the ones in PATH.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+
 namespace EcoLink.App;
 
 public static partial class Program
@@ -22,7 +25,9 @@ public static partial class Program
         var name = $@"Local\EcoLink-{Convert.ToHexString(SHA256.HashData(folder))}";
         // Pipes have a name space of their own.
         var pipe = Path.GetFileName(name);
-        var files = SendTo.Files(args);
+        var files = SendTo.Files(args)?.Select(Path.GetFullPath).ToArray();
+        // Not the folder EcoLink was started from: programs and libraries could be picked up there, and it could not be deleted.
+        Environment.CurrentDirectory = AppContext.BaseDirectory;
         using var running = new Mutex(false, name);
         using var showRequest = new EventWaitHandle(false, EventResetMode.AutoReset, $"{name}-show");
         if (!TryOwn(running, TimeSpan.Zero))

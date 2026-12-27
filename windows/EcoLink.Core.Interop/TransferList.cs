@@ -243,7 +243,9 @@ public sealed class TransferList
         item.AddSample();
         if (!finished) return;
         if (_hub.Find(item.DeviceId) is { } other) _hub.Log(item.Outgoing ? "sent" : "received", other, Format.Size(item.Size));
-        if (!item.Outgoing) Received?.Invoke(item);
+        if (item.Outgoing) return;
+        if (item.Path is { } path) ReceivedFile.Mark(path);
+        Received?.Invoke(item);
     }
 
     private void SetState(TransferItem item, TransferState state)

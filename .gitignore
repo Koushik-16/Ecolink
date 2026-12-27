@@ -3,6 +3,8 @@ build/
 artifacts/
 /windows/**/bin/
 /windows/**/obj/
+/linux/**/bin/
+/linux/**/obj/
 # Generated from the Rust core by the build
 /windows/EcoLink.Core.Interop/Generated/
 target/

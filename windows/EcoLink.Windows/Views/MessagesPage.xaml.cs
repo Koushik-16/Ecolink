@@ -67,7 +67,7 @@ public sealed record Bubble(SmsMessage Message)
     public string Detail => string.Join(" · ", new[]
     {
         Message.Sender,
-        DateTimeOffset.FromUnixTimeMilliseconds(Message.AtMs).LocalDateTime.ToString("g"),
+        Format.Date(Message.AtMs).LocalDateTime.ToString("g"),
         Message.State switch { "failed" => "Not sent", "sending" => "Sending…", _ => "" },
     }.Where(t => t.Length > 0));
 

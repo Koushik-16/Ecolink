@@ -1,16 +1,20 @@
 <Solution>
   <Configurations>
     <Platform Name="x64" />
+    <Platform Name="ARM64" />
   </Configurations>
   <Folder Name="/EcoLink/">
     <Project Path="EcoLink.Core.Interop/EcoLink.Core.Interop.csproj">
-      <Platform Project="x64" />
+      <Platform Solution="*|x64" Project="x64" />
+      <Platform Solution="*|ARM64" Project="ARM64" />
     </Project>
     <Project Path="EcoLink.Windows/EcoLink.Windows.csproj" DefaultStartup="true">
-      <Platform Project="x64" />
+      <Platform Solution="*|x64" Project="x64" />
+      <Platform Solution="*|ARM64" Project="ARM64" />
     </Project>
     <Project Path="EcoLink.Tests/EcoLink.Tests.csproj">
-      <Platform Project="x64" />
+      <Platform Solution="*|x64" Project="x64" />
+      <Platform Solution="*|ARM64" Project="ARM64" />
     </Project>
   </Folder>
 </Solution>

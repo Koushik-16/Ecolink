@@ -1,0 +1,43 @@
+<local:PageView
+    x:Class="EcoLink.Linux.Views.TransfersPage"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.Linux.Views">
+    <DockPanel MaxWidth="900" Margin="24">
+        <WrapPanel Margin="0,0,0,12" DockPanel.Dock="Top" ItemSpacing="8" LineSpacing="8">
+            <TextBlock Margin="0,0,16,0" Classes="title" Text="Transfers" />
+            <Button Click="OnOpenFolder" Content="Open the folder" />
+            <Button Click="OnPauseAll" Content="Pause all" />
+            <Button Click="OnResumeAll" Content="Continue all" />
+            <Button Click="OnClear" Content="Clear finished" />
+        </WrapPanel>
+        <Panel>
+            <TextBlock x:Name="Empty" Classes="secondary" Text="Files you send and receive appear here. Drop files on a device to send them." />
+            <ListBox x:Name="List" Background="Transparent" Classes="plain">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="core:TransferItem">
+                        <Border Classes="card">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="secondary" Text="{Binding Direction}" />
+                                    <ProgressBar AutomationProperties.Name="{Binding Name}" IsVisible="{Binding IsUnfinished}" Value="{Binding Percent}" />
+                                    <TextBlock Classes="secondary" Text="{Binding StatusText}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                    <Button Classes="quiet" Click="OnPause" Content="Pause" IsVisible="{Binding CanPause}" />
+                                    <Button Classes="quiet" Click="OnResume" Content="Continue" IsVisible="{Binding CanResume}" />
+                                    <Button Classes="quiet" Click="OnRetry" Content="Send again" IsVisible="{Binding CanRetry}" />
+                                    <Button Classes="quiet" Click="OnOpenFile" Content="Open" IsVisible="{Binding CanOpen}" />
+                                    <Button Classes="quiet" Click="OnShow" Content="Show" IsVisible="{Binding CanOpen}" />
+                                    <Button Classes="quiet" Click="OnCancel" Content="Cancel" IsVisible="{Binding IsUnfinished}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Panel>
+    </DockPanel>
+</local:PageView>

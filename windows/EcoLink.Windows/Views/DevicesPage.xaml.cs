@@ -16,16 +16,11 @@ public sealed partial class DevicesPage : Page
         Loaded += (_, _) =>
         {
             Hub.Devices.CollectionChanged += OnDevicesChanged;
-            Hub.NetworkChanged += CheckFirewall;
-            App.Window.Activated += OnWindowActivated;
             OnDevicesChanged(null, null);
-            CheckFirewall();
         };
         Unloaded += (_, _) =>
         {
             Hub.Devices.CollectionChanged -= OnDevicesChanged;
-            Hub.NetworkChanged -= CheckFirewall;
-            App.Window.Activated -= OnWindowActivated;
         };
     }
 
@@ -42,28 +37,6 @@ public sealed partial class DevicesPage : Page
 
     private void OnDevicesChanged(object? sender, NotifyCollectionChangedEventArgs? e) =>
         Empty.Visibility = Hub.Devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>The user may have just answered the question from Windows Firewall.</summary>
-    private void OnWindowActivated(object sender, WindowActivatedEventArgs e)
-    {
-        if (e.WindowActivationState != WindowActivationState.Deactivated) CheckFirewall();
-    }
-
-    private async void CheckFirewall()
-    {
-        // The package has its own firewall rule.
-        var allowed = WindowsSettings.IsPackaged || await Task.Run(() => Firewall.Allows(Environment.ProcessPath!));
-        // Not IsOpen: InfoBar can ignore a change that is made while the page is loading.
-        FirewallBar.Visibility = allowed ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private async void OnAllow(object sender, RoutedEventArgs e)
-    {
-        AllowButton.IsEnabled = false;
-        await Firewall.AllowAsync(Environment.ProcessPath!);
-        AllowButton.IsEnabled = true;
-        CheckFirewall();
-    }
 
     private async void OnPair(object sender, RoutedEventArgs e) =>
         await new PairDialog { XamlRoot = XamlRoot }.ShowAsync();

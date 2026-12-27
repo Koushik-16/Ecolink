@@ -57,7 +57,7 @@ public sealed partial class DevicePage : Page
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
-        Device = (Device)e.Parameter;
+        Problems.Device = Device = (Device)e.Parameter;
         Bindings.Update();
         Device.PropertyChanged += OnDeviceChanged;
         App.Hub.Devices.CollectionChanged += OnDevicesChanged;

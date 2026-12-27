@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=EcoLink
+Comment=Connects phones, tablets and PCs without a cloud
+Exec=ecolink
+Icon=ecolink
+Terminal=false
+Categories=Network;Utility;
+Keywords=phone;files;clipboard;notifications;mirror;calls;
+StartupWMClass=ecolink
+Actions=Send;
+
+[Desktop Action Send]
+Name=Send files
+Exec=ecolink --send %F

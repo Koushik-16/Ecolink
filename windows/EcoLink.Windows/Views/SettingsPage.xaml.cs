@@ -22,11 +22,33 @@ public sealed partial class SettingsPage : Page
         SendToSwitch.IsOn = SendTo.IsShown;
         NotificationSwitch.IsOn = PcNotifications.IsOn;
         BatterySwitch.IsOn = WindowsSettings.WarnsOfLowBattery;
+        foreach (var group in FeatureGroups.All) Features.Children.Add(SwitchOf(group));
         AwayDevice.Items.Add(new ComboBoxItem { Content = "Never", Tag = "" });
         foreach (var device in _hub.Devices) AwayDevice.Items.Add(new ComboBoxItem { Content = device.Label, Tag = device.Id });
         AwayDevice.SelectedItem = AwayDevice.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == AwayLock.DeviceId) ?? AwayDevice.Items[0];
         Loaded += async (_, _) => StartupSwitch.IsOn = _starts = await WindowsSettings.StartsWithWindowsAsync();
         About.Text = $"EcoLink {DeviceHub.AppVersion}\nDevice ID {_hub.DeviceId}\nUDP port {_hub.Port}\nData folder {App.DataDirectory}";
+    }
+
+    private Grid SwitchOf(FeatureGroup group)
+    {
+        var button = new ToggleSwitch { IsOn = _hub.Uses(group.Id), MinWidth = 0 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, group.Title);
+        button.Toggled += (_, _) => _hub.SetUses(group.Id, button.IsOn);
+        Grid.SetColumn(button, 1);
+        return new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
+            Children =
+            {
+                new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children = { new TextBlock { Text = group.Title }, new TextBlock { Text = group.Detail, Style = (Style)Application.Current.Resources["SecondaryText"] } },
+                },
+                button,
+            },
+        };
     }
 
     private void OnNameChanged(object sender, TextChangedEventArgs e) =>

@@ -1,0 +1,53 @@
+<local:PageView
+    x:Class="EcoLink.Linux.Views.CallsPage"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:EcoLink.Linux.Views">
+    <DockPanel MaxWidth="1000" Margin="24">
+        <StackPanel DockPanel.Dock="Top" Spacing="8">
+            <WrapPanel ItemSpacing="12" LineSpacing="8">
+                <TextBlock Classes="title" Text="Phone" />
+                <ComboBox x:Name="Phones" MinWidth="160" AutomationProperties.Name="Phone" SelectionChanged="OnPhone" />
+                <ComboBox x:Name="Sims" AutomationProperties.Name="SIM card" SelectionChanged="OnSim" />
+            </WrapPanel>
+            <local:ProblemsView x:Name="Problems" />
+            <StackPanel x:Name="Calls" Spacing="8" />
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <TextBox x:Name="Number" KeyDown="OnNumberKey" PlaceholderText="Name or number" TextChanged="OnTyped" />
+                <Button Grid.Column="1" Click="OnPad" AutomationProperties.Name="Number pad" ToolTip.Tip="Number pad"><PathIcon Data="{StaticResource Keyboard}" /></Button>
+                <Button x:Name="DialButton" Grid.Column="2" Classes="accent" Click="OnDial" Content="Call" />
+            </Grid>
+            <WrapPanel x:Name="Pad" MaxWidth="232" HorizontalAlignment="Left" IsVisible="False" />
+            <WrapPanel ItemSpacing="4">
+                <RadioButton x:Name="RecentTab" Content="Recent" GroupName="people" IsChecked="True" IsCheckedChanged="OnTab" />
+                <RadioButton x:Name="MissedTab" Content="Missed" GroupName="people" IsCheckedChanged="OnTab" />
+                <RadioButton x:Name="FavoritesTab" Content="Favorites" GroupName="people" IsCheckedChanged="OnTab" />
+                <RadioButton x:Name="ContactsTab" Content="Contacts" GroupName="people" IsCheckedChanged="OnTab" />
+            </WrapPanel>
+        </StackPanel>
+        <Panel Margin="0,8,0,0">
+            <TextBlock x:Name="Empty" Classes="secondary" />
+            <ListBox x:Name="People" Background="Transparent" Classes="plain">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="local:PersonCard">
+                        <StackPanel>
+                            <TextBlock Margin="0,8,0,4" Classes="secondary" IsVisible="{Binding Day, Converter={x:Static local:Ui.HasText}}" Text="{Binding Day}" />
+                            <Border Padding="12,8" Classes="card">
+                                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+                                    <PathIcon Data="{Binding Icon}" />
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Classes="secondary" Text="{Binding Detail}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Classes="quiet" Click="OnStar" IsVisible="{Binding CanCall}" AutomationProperties.Name="Favorite" ToolTip.Tip="{Binding StarText}"><PathIcon Data="{StaticResource Star}" /></Button>
+                                    <Button Grid.Column="3" Classes="quiet" Click="OnWrite" IsVisible="{Binding CanWrite}" AutomationProperties.Name="Write a message" ToolTip.Tip="Write a message"><PathIcon Data="{StaticResource Chat}" /></Button>
+                                    <Button Grid.Column="4" Classes="quiet" Click="OnCall" IsVisible="{Binding CanCall}" AutomationProperties.Name="Call" ToolTip.Tip="Call"><PathIcon Data="{StaticResource Call}" /></Button>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Panel>
+    </DockPanel>
+</local:PageView>

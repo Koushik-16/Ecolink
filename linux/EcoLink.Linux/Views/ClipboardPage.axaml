@@ -1,0 +1,37 @@
+<local:PageView
+    x:Class="EcoLink.Linux.Views.ClipboardPage"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.Linux.Views">
+    <DockPanel MaxWidth="900" Margin="24">
+        <StackPanel Margin="0,0,0,12" DockPanel.Dock="Top" Spacing="8">
+            <TextBlock Classes="title" Text="Clipboard" />
+            <WrapPanel ItemSpacing="16" LineSpacing="4">
+                <CheckBox x:Name="Sends" Click="OnSends" Content="Send what I copy here" />
+                <CheckBox x:Name="Receives" Click="OnReceives" Content="Receive what I copy on other devices" />
+                <Button Click="OnClear" Content="Clear the history" />
+            </WrapPanel>
+        </StackPanel>
+        <Panel>
+            <TextBlock x:Name="Empty" Classes="secondary" Text="What you copy appears here and on your connected devices. Passwords from password managers are left out." />
+            <ListBox x:Name="List" Background="Transparent" Classes="plain">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="core:ClipEntry">
+                        <Border Classes="card">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <StackPanel Spacing="4">
+                                    <TextBlock IsVisible="{Binding !IsImage}" MaxLines="5" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                                    <Image MaxHeight="120" HorizontalAlignment="Left" IsVisible="{Binding IsImage}" Source="{Binding Image, Converter={x:Static local:Ui.Picture}}" />
+                                    <TextBlock Classes="secondary" Text="{Binding Detail}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Classes="quiet" Click="OnCopy" AutomationProperties.Name="Copy" ToolTip.Tip="Copy"><PathIcon Data="{StaticResource Copy}" /></Button>
+                                <Button Grid.Column="2" Classes="quiet" Click="OnRemove" AutomationProperties.Name="Remove" ToolTip.Tip="Remove"><PathIcon Data="{StaticResource Delete}" /></Button>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Panel>
+    </DockPanel>
+</local:PageView>

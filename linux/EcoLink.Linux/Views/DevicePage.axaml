@@ -1,0 +1,92 @@
+<local:PageView
+    x:Class="EcoLink.Linux.Views.DevicePage"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.Linux.Views"
+    x:DataType="core:Device">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="900" Margin="24" Spacing="12">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+                <Button Classes="quiet" Click="OnBack" AutomationProperties.Name="Back">
+                    <PathIcon Data="{StaticResource Back}" />
+                </Button>
+                <StackPanel Grid.Column="1">
+                    <TextBlock Classes="title" Text="{Binding Name}" />
+                    <TextBlock Classes="secondary" Text="{Binding StatusText}" />
+                    <TextBlock x:Name="Summary" Classes="secondary" />
+                </StackPanel>
+            </Grid>
+            <WrapPanel ItemSpacing="8" LineSpacing="8">
+                <Button Classes="accent" Click="OnMirror" Content="Mirror screen" IsVisible="{Binding CanMirror}" />
+                <Button Click="OnConnection" Content="{Binding ConnectionAction}" />
+                <Button Click="OnRing" Content="Ring" IsEnabled="{Binding CanCall}" ToolTip.Tip="Lets the device ring, so that you find it" />
+            </WrapPanel>
+            <local:ProblemsView x:Name="Problems" />
+            <Border Classes="card" IsVisible="{Binding HasPlayer}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Classes="secondary" Text="{Binding NowPlaying.AppName}" />
+                        <TextBlock Text="{Binding PlayingText}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Classes="quiet" Click="OnPlayer" Tag="previous" AutomationProperties.Name="Previous"><PathIcon Data="{StaticResource Previous}" /></Button>
+                        <Button Classes="quiet" Click="OnPlayer" IsVisible="{Binding !IsPlaying}" Tag="play" AutomationProperties.Name="Play"><PathIcon Data="{StaticResource Play}" /></Button>
+                        <Button Classes="quiet" Click="OnPlayer" IsVisible="{Binding IsPlaying}" Tag="pause" AutomationProperties.Name="Pause"><PathIcon Data="{StaticResource Pause}" /></Button>
+                        <Button Classes="quiet" Click="OnPlayer" Tag="next" AutomationProperties.Name="Next"><PathIcon Data="{StaticResource Next}" /></Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <WrapPanel x:Name="Controls" />
+            <Border x:Name="SoundCard" Classes="card">
+                <WrapPanel ItemSpacing="20" LineSpacing="8">
+                    <StackPanel Width="220">
+                        <TextBlock Text="Volume" />
+                        <Slider x:Name="Volume" Maximum="100" AutomationProperties.Name="Volume" ValueChanged="OnVolume" />
+                    </StackPanel>
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Ringer" />
+                        <ComboBox x:Name="Ringer" MinWidth="140" AutomationProperties.Name="Ringer" SelectionChanged="OnRinger">
+                            <ComboBoxItem Content="Sound" Tag="normal" />
+                            <ComboBoxItem Content="Vibrate" Tag="vibrate" />
+                            <ComboBoxItem Content="Silent" Tag="silent" />
+                        </ComboBox>
+                    </StackPanel>
+                    <ToggleSwitch x:Name="Quiet" Content="Do not disturb" IsCheckedChanged="OnQuiet" IsVisible="{Binding CanSetDoNotDisturb}" />
+                </WrapPanel>
+            </Border>
+            <StackPanel x:Name="AppsPart" Spacing="8">
+                <TextBlock Classes="section" Text="Apps" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="Search" PlaceholderText="Search apps" TextChanged="OnSearch" />
+                    <Button Grid.Column="1" Classes="quiet" Click="OnReload" AutomationProperties.Name="Load the apps again"><PathIcon Data="{StaticResource Refresh}" /></Button>
+                </Grid>
+                <ItemsControl x:Name="Apps">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="local:AppCard">
+                            <Button Width="96" Height="92" Classes="quiet" Click="OnApp" AutomationProperties.Name="{Binding Name}" ToolTip.Tip="{Binding Name}">
+                                <StackPanel Spacing="6">
+                                    <Image Width="44" Height="44" Source="{Binding Icon}" />
+                                    <TextBlock HorizontalAlignment="Center" FontSize="12" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button x:Name="AllApps" Click="OnAllApps" />
+            </StackPanel>
+            <Expander HorizontalAlignment="Stretch" Header="What this device may do">
+                <StackPanel x:Name="Permissions" />
+            </Expander>
+            <Expander HorizontalAlignment="Stretch" Header="About this device">
+                <StackPanel Spacing="8">
+                    <SelectableTextBlock x:Name="Details" TextWrapping="Wrap" />
+                    <Button Click="OnRemove" Content="Remove this device" />
+                </StackPanel>
+            </Expander>
+        </StackPanel>
+    </ScrollViewer>
+</local:PageView>

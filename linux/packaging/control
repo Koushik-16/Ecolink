@@ -1,0 +1,14 @@
+Package: ecolink
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: EcoLink <74803410+Koushik-16@users.noreply.github.com>
+Installed-Size: @SIZE@
+Section: net
+Priority: optional
+Homepage: https://github.com/Koushik-16/Ecolink
+Depends: libc6 (>= 2.31), libgcc-s1, libstdc++6, libx11-6, libice6, libsm6, libfontconfig1, libicu78 | libicu76 | libicu74 | libicu72 | libicu71 | libicu70 | libicu67 | libicu66
+Recommends: ffmpeg, pulseaudio-utils, xdg-utils, libsecret-1-0
+Description: Connects phones, tablets and PCs without a cloud
+ EcoLink shares files, clipboard, notifications, calls, text messages, sound
+ and the screen between your own devices, over Wi-Fi, a cable or any hotspot.
+ Devices are paired with a QR code. There is no account and no server.

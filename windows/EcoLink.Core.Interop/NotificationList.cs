@@ -6,7 +6,7 @@ namespace EcoLink.Core;
 public sealed record NotificationItem(Device Device, NotificationInfo Info)
 {
     public string Source => $"{Info.AppName} · {Device.Name}";
-    public string Time => DateTimeOffset.FromUnixTimeMilliseconds(Info.PostedAtMs).LocalDateTime.ToString("t");
+    public string Time => Format.Date(Info.PostedAtMs).LocalDateTime.ToString("t");
 
     internal bool Is(Device device, string key) => Device == device && Info.Key == key;
 }
@@ -32,6 +32,10 @@ public sealed class NotificationList
         hub.PermissionChanged += (device, permission) =>
         {
             if (permission == DevicePermission.Notifications && !hub.IsAllowed(device, permission)) Forget(device);
+        };
+        hub.UsesChanged += group =>
+        {
+            if (group == "notifications") foreach (var item in Items.ToList()) Remove(item);
         };
     }
 

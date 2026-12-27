@@ -1,31 +1,29 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using EcoLink.Core;
 
 namespace EcoLink.App.Services;
 
 public static class FileActions
 {
-    /// <summary>Opening one of these runs a program, which must not happen with one click.</summary>
-    private static readonly HashSet<string> Programs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".appinstaller", ".application", ".bat", ".cmd", ".com", ".cpl", ".exe", ".hta", ".jar", ".js", ".jse", ".lnk",
-        ".msc", ".msi", ".msix", ".msp", ".ps1", ".psm1", ".reg", ".scf", ".scr", ".url", ".vbe", ".vbs", ".wsf", ".wsh",
-    };
+    /// <summary>The whole path, so that no other program with this name can take its place.</summary>
+    private static readonly string Explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
+    /// <summary>A program from another device is only shown, so that one click does not run it.</summary>
     public static void Open(string file)
     {
-        if (!File.Exists(file) || Programs.Contains(Path.GetExtension(file))) ShowInFolder(file);
+        if (!File.Exists(file) || ReceivedFile.IsProgram(file)) ShowInFolder(file);
         else Start(new ProcessStartInfo(file) { UseShellExecute = true });
     }
 
     public static void ShowInFolder(string file)
     {
-        if (File.Exists(file)) Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\""));
+        if (File.Exists(file)) Start(new ProcessStartInfo(Explorer, $"/select,\"{file}\""));
         else if (Path.GetDirectoryName(file) is { } folder && Directory.Exists(folder)) OpenFolder(folder);
     }
 
     public static void OpenFolder(string folder) =>
-        Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\""));
+        Start(new ProcessStartInfo(Explorer, $"\"{folder}\""));
 
     /// <summary>In the browser of the user. Other kinds of links could start programs.</summary>
     public static void OpenLink(Uri link)

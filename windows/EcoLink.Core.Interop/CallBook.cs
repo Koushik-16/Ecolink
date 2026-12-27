@@ -11,7 +11,7 @@ public sealed record CallPerson(string Number, string Name, bool IsFavorite = fa
 
 public sealed record CallReminder(string Id, string DeviceId, string Number, string Name, long AtMs)
 {
-    public DateTimeOffset At => DateTimeOffset.FromUnixTimeMilliseconds(AtMs);
+    public DateTimeOffset At => Format.Date(AtMs);
 }
 
 /// <summary>Calls with the same person that follow each other on one day.</summary>
@@ -158,7 +158,7 @@ public sealed class CallBook
     public static IReadOnlyList<RecentCallInfo> With(PhoneBookInfo? book, string number) =>
         [.. (book?.RecentCalls ?? []).Where(c => IsSame(c.Number, number))];
 
-    public static DateTime DayOf(RecentCallInfo call) => DateTimeOffset.FromUnixTimeMilliseconds(call.AtMs).LocalDateTime.Date;
+    public static DateTime DayOf(RecentCallInfo call) => Format.Date(call.AtMs).LocalDateTime.Date;
 
     /// <summary>Hidden numbers are the same as each other, because nobody can tell them apart.</summary>
     private static bool IsSame(string number, string other) => PhoneNumber.Same(PhoneNumber.Digits(number), PhoneNumber.Digits(other));

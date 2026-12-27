@@ -3,19 +3,13 @@ using System.Security.Cryptography;
 namespace EcoLink.Core;
 
 /// <summary>
-/// The random key of the local database. On disk it is wrapped by a key inside the TPM, or by
-/// the Windows account (DPAPI) if the TPM cannot be used.
+/// The random key of the local database. How it is protected on disk depends on the system, see <c>Wrap</c>.
 /// </summary>
-public static class DatabaseKey
+public static partial class DatabaseKey
 {
-    private const byte Tpm = 1;
-    private const byte Dpapi = 2;
-    private const string DefaultTpmKeyName = "EcoLink database key";
-    private static readonly CngProvider TpmProvider = new("Microsoft Platform Crypto Provider");
-
     /// <summary>Returns the saved key, or creates one if the file does not exist.</summary>
     /// <exception cref="CryptographicException">The saved key can no longer be unwrapped.</exception>
-    public static byte[] LoadOrCreate(string path) => LoadOrCreate(path, DefaultTpmKeyName);
+    public static byte[] LoadOrCreate(string path) => LoadOrCreate(path, DefaultName);
 
     /// <summary>
     /// Moves the database and its key into a new folder, both or neither: one is worthless without the other.
@@ -45,82 +39,18 @@ public static class DatabaseKey
         }
     }
 
-    internal static byte[] LoadOrCreate(string path, string tpmKeyName)
+    internal static byte[] LoadOrCreate(string path, string name)
     {
         if (File.Exists(path))
         {
             var saved = File.ReadAllBytes(path);
-            return saved.Length < 2
-                ? throw new CryptographicException("The key file is damaged.")
-                : saved[0] switch
-                {
-                    Tpm => UnwrapWithTpm(saved.AsSpan(1), tpmKeyName),
-                    Dpapi => ProtectedData.Unprotect(saved[1..], null, DataProtectionScope.CurrentUser),
-                    _ => throw new CryptographicException("The key file is damaged."),
-                };
+            return saved.Length < 2 ? throw new CryptographicException("The key file is damaged.") : Unwrap(saved, name);
         }
         var key = RandomNumberGenerator.GetBytes(32);
         // Written under another name first, so a crash cannot leave half a key behind.
         var temporary = path + ".new";
-        File.WriteAllBytes(temporary, Wrap(key, tpmKeyName));
+        WritePrivate(temporary, Wrap(key, name));
         File.Move(temporary, path);
         return key;
-    }
-
-    private static byte[] Wrap(byte[] key, string tpmKeyName)
-    {
-        try
-        {
-            using var rsa = new RSACng(OpenOrCreateTpmKey(tpmKeyName));
-            byte[] wrapped = [Tpm, .. rsa.Encrypt(key, RSAEncryptionPadding.OaepSHA256)];
-            // Some TPMs accept a key but fail to use it: check before relying on it.
-            if (UnwrapWithTpm(wrapped.AsSpan(1), tpmKeyName).AsSpan().SequenceEqual(key)) return wrapped;
-        }
-        catch (CryptographicException)
-        {
-            // No usable TPM.
-        }
-        return [Dpapi, .. ProtectedData.Protect(key, null, DataProtectionScope.CurrentUser)];
-    }
-
-    private static byte[] UnwrapWithTpm(ReadOnlySpan<byte> wrapped, string tpmKeyName)
-    {
-        using var rsa = new RSACng(CngKey.Open(tpmKeyName, TpmProvider));
-        return rsa.Decrypt(wrapped.ToArray(), RSAEncryptionPadding.OaepSHA256);
-    }
-
-    private static CngKey OpenOrCreateTpmKey(string name)
-    {
-        // Two simultaneous creations do not fail: the second key silently replaces the first,
-        // and whatever the first one wrapped is lost. So only one process may create at a time.
-        using var mutex = new Mutex(false, $@"Local\{name}");
-        try
-        {
-            mutex.WaitOne();
-        }
-        catch (AbandonedMutexException)
-        {
-            // The previous owner crashed; the lock is ours now.
-        }
-        try
-        {
-            return CngKey.Exists(name, TpmProvider) ? CngKey.Open(name, TpmProvider) : CreateTpmKey(name);
-        }
-        finally
-        {
-            mutex.ReleaseMutex();
-        }
-    }
-
-    private static CngKey CreateTpmKey(string name)
-    {
-        var parameters = new CngKeyCreationParameters
-        {
-            Provider = TpmProvider,
-            ExportPolicy = CngExportPolicies.None,
-            KeyUsage = CngKeyUsages.Decryption,
-        };
-        parameters.Parameters.Add(new CngProperty("Length", BitConverter.GetBytes(2048), CngPropertyOptions.None));
-        return CngKey.Create(CngAlgorithm.Rsa, name, parameters);
     }
 }

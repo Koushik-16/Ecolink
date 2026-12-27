@@ -242,6 +242,7 @@ public sealed class FeatureTests : HubTest
         pc.StreamEnded += id => ended |= id == stream;
         pc.ControlStream(pc.Devices[0], StreamKind.Screen, new StreamAction.Request(new StreamOptions(["video/avc"], 1920, 60, 0, null)));
         WaitUntil(() => stream is not null, "stream");
+        Assert.True(ConnectionMap.Build(pc)[0].Receives);
         using var receiver = pc.TakeStream(stream!.Value)!;
         var frames = Result(Task.Run(() =>
         {
@@ -251,6 +252,7 @@ public sealed class FeatureTests : HubTest
         }));
         Assert.Equal([0, 1, 2, 3, 4], frames);
         WaitUntil(() => ended, "end");
+        Assert.False(ConnectionMap.Build(pc)[0].Receives);
     }
 
     /// <summary>The PC introduces its devices, so each one is connected to all others.</summary>
@@ -383,20 +385,6 @@ public sealed class FeatureTests : HubTest
         Assert.Equal(["Galaxy (A56)", "Pocket", "Galaxy (S24)", "Galaxy (A56) 2"], devices.Select(d => d.Label));
         Device.SetLabels(devices[..2]);
         Assert.Equal(["Galaxy", "Pocket"], devices[..2].Select(d => d.Label));
-    }
-
-    [Fact]
-    public void ASecondPcCannotJoin()
-    {
-        var (pc, phone) = Pair();
-        var other = Open("Laptop", DeviceKind.Pc);
-        Exception? Try(DeviceHub scanner, DeviceHub shower) => Record.Exception(() =>
-            Result(scanner.PairAsync(shower.ShowCode(TimeSpan.FromMinutes(1)).Text).ContinueWith(t => { t.GetAwaiter().GetResult(); return true; })));
-        Assert.IsType<CoreException.SecondPc>(Try(phone, other));
-        Assert.IsType<CoreException.SecondPc>(Try(other, phone));
-        Assert.IsType<CoreException.SecondPc>(Try(other, pc));
-        Assert.Null(Try(phone, pc)); // the same PC again
-        Assert.Empty(other.Devices);
     }
 
     [Fact]

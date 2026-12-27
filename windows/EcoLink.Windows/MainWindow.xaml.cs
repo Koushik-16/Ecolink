@@ -79,6 +79,8 @@ public sealed partial class MainWindow : Window
         Loading.IsActive = false;
         Navigation.Visibility = Visibility.Visible;
         Navigation.SelectedItem = Navigation.MenuItems[0];
+        ShowPages();
+        App.Hub.UsesChanged += _ => ShowPages();
         var notifications = App.Hub.Notifications.Items;
         notifications.CollectionChanged += (_, _) =>
         {
@@ -99,6 +101,20 @@ public sealed partial class MainWindow : Window
         foreach (var device in App.Hub.Devices) device.PropertyChanged += OnDeviceChanged;
         UpdateTray();
         _hotkey = new Hotkey(WinRT.Interop.WindowNative.GetWindowHandle(this), () => Open("clipboard"));
+    }
+
+    /// <summary>A page of a feature that is turned off would always be empty.</summary>
+    private void ShowPages()
+    {
+        foreach (var item in Navigation.MenuItems.OfType<NavigationViewItem>())
+        {
+            var group = item.Tag switch
+            {
+                "calls" => "calls", "messages" => "sms", "photos" or "files" => "browse", "transfers" => "files",
+                "notifications" => "notifications", "clipboard" => "clipboard", _ => "",
+            };
+            item.Visibility = DevicesPage.If(group.Length == 0 || App.Hub.Uses(group));
+        }
     }
 
     private int _trayDevices;
@@ -320,6 +336,15 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnQuit(object sender, RoutedEventArgs e) => App.Quit();
+
+    /// <summary>Leaves the window out of screenshots, recordings and shared screens.</summary>
+    public void HideFromRecordings(bool hide) => SetWindowDisplayAffinity(WinRT.Interop.WindowNative.GetWindowHandle(this), hide ? ExcludeFromCapture : 0);
+
+    private const uint ExcludeFromCapture = 0x11;
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static partial bool SetWindowDisplayAffinity(nint window, uint affinity);
 
     [System.Runtime.InteropServices.LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);

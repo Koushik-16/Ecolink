@@ -22,6 +22,8 @@ public sealed class ClipboardSync
     private const string ReceiveSetting = "clipboard_receive";
     private const string HistorySetting = "clipboard_history";
     private const int MaxHistory = 100;
+    /// <summary>Of all pictures together, because they are only in memory.</summary>
+    private const long MaxHistoryBytes = 60 * 1024 * 1024;
     /// <summary>More text than this is not kept in the history between restarts.</summary>
     private const int MaxSavedText = 100_000;
     public const int MaxImageBytes = 10 * 1024 * 1024;
@@ -103,7 +105,7 @@ public sealed class ClipboardSync
     {
         if (History.FirstOrDefault(e => e.SameContent(entry)) is { } same) History.Remove(same);
         History.Insert(0, entry);
-        while (History.Count > MaxHistory) History.RemoveAt(History.Count - 1);
+        while (History.Count > MaxHistory || History.Count > 1 && History.Sum(e => (long)e.Image.Length) > MaxHistoryBytes) History.RemoveAt(History.Count - 1);
         Save();
     }
 

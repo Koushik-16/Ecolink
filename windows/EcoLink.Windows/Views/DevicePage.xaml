@@ -31,6 +31,8 @@
 
             <InfoBar x:Name="Info" IsClosable="True" />
 
+            <local:ProblemsView x:Name="Problems" />
+
             <ItemsRepeater x:Name="Controls">
                 <ItemsRepeater.Layout>
                     <UniformGridLayout ItemsStretch="Fill" MinColumnSpacing="8" MinItemHeight="88" MinItemWidth="128" MinRowSpacing="8" />

@@ -63,6 +63,8 @@ public sealed class FolderSync
     private const string Setting = "synced_folders";
     private const uint PageSize = 500;
     private const int MaxDepth = 32;
+    /// <summary>A broken device could list files without end.</summary>
+    private const int MaxEntries = 500_000;
     private const int Parallel = 4;
     /// <summary>Between checks for new files while a device is connected.</summary>
     private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(2);
@@ -298,7 +300,8 @@ public sealed class FolderSync
     {
         var slots = new SemaphoreSlim(Parallel);
         var waiting = new Stack<(string Id, string Path, int Depth)>([(folder.RemoteId, "", 0)]);
-        while (waiting.TryPop(out var current))
+        var seen = 0;
+        while (seen < MaxEntries && waiting.TryPop(out var current))
         {
             for (uint offset = 0; ;)
             {
@@ -318,7 +321,7 @@ public sealed class FolderSync
                     await slots.WaitAsync(stop);
                     copies.Add(FetchAsync(folder, device, entry, current.Path, slots));
                 }
-                if (!page.HasMore || page.Entries.Length == 0) break;
+                if (!page.HasMore || page.Entries.Length == 0 || (seen += page.Entries.Length) >= MaxEntries) break;
                 if (!full && !foundNew && NewestFirst.Contains(current.Id)) break;
                 offset += (uint)page.Entries.Length;
             }
@@ -423,7 +426,11 @@ public sealed class FolderSync
         folder.Files.TryGetValue(copy.Key, out var before);
         try
         {
-            var path = await Task.Run(() => Place(change.Path!, folder.LocalPath, copy.File.Path, before, folder.DeviceName));
+            var path = await Task.Run(() =>
+            {
+                ReceivedFile.Mark(change.Path!);
+                return Place(change.Path!, folder.LocalPath, copy.File.Path, before, folder.DeviceName);
+            });
             var info = Describe(Path.Combine(folder.LocalPath, path));
             Finish(copy, copy.File with { Path = path, CopyMs = info?.ModifiedMs ?? 0 });
         }
@@ -481,14 +488,17 @@ public sealed class FolderSync
     public static string SafeName(string name)
     {
         var clean = name.Split('/', '\\')
-            .Select(part => string.Concat(part.Select(c => char.IsControl(c) || "<>:\"|?*".Contains(c) ? '_' : c)).TrimEnd('.', ' ').TrimStart('.', ' '))
+            .Select(part => string.Concat(part.Select(c => char.IsControl(c) || TurnsText(c) || "<>:\"|?*".Contains(c) ? '_' : c)).TrimEnd('.', ' ').TrimStart('.', ' '))
             .LastOrDefault(part => part.Length > 0) ?? "file";
-        var stem = clean.Split('.')[0].ToUpperInvariant();
-        var reserved = stem is "CON" or "PRN" or "AUX" or "NUL"
-            || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && char.IsAsciiDigit(stem[3]));
+        var stem = clean.Split('.')[0].TrimEnd().ToUpperInvariant();
+        var reserved = stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+            || (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && (char.IsAsciiDigit(stem[3]) || stem[3] is '¹' or '²' or '³'));
         var result = Shorten(clean);
         return reserved ? $"_{result}" : result;
     }
+
+    /// <summary>These change the direction of the text, so that "fdp.exe" can look like "exe.pdf".</summary>
+    private static bool TurnsText(char c) => c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069';
 
     private static string Shorten(string name)
     {

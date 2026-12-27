@@ -1,0 +1,108 @@
+<Application
+    x:Class="EcoLink.Linux.App"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Name="EcoLink"
+    RequestedThemeVariant="Default">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://ecolink/Assets/Icons.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="PageBrush" Color="#F6F8F7" />
+                    <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CardBorderBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="SecondaryBrush" Color="#5A625F" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#FFF4CE" />
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#EEF3F1" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#E0E8E5" />
+                    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#F1F3F2" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#33000000" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#4D000000" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#1A000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="PageBrush" Color="#1D2120" />
+                    <SolidColorBrush x:Key="CardBrush" Color="#282D2B" />
+                    <SolidColorBrush x:Key="CardBorderBrush" Color="#1FFFFFFF" />
+                    <SolidColorBrush x:Key="SecondaryBrush" Color="#AEB6B3" />
+                    <SolidColorBrush x:Key="WarningBrush" Color="#43391A" />
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#343A38" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#3E4542" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#2B302E" />
+                    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#282D2B" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#4DFFFFFF" />
+                    <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#1AFFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+    <Application.Styles>
+        <FluentTheme>
+            <FluentTheme.Palettes>
+                <ColorPaletteResources x:Key="Light" Accent="#0B7A5B" />
+                <ColorPaletteResources x:Key="Dark" Accent="#3FC79A" />
+            </FluentTheme.Palettes>
+        </FluentTheme>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="26" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
+        <Style Selector="TextBlock.strong">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.secondary">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <Style Selector="Border.warning">
+            <Setter Property="Background" Value="{DynamicResource WarningBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <Style Selector="PathIcon">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.quiet">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="8" />
+        </Style>
+        <Style Selector="Button.tile">
+            <Setter Property="Width" Value="112" />
+            <Setter Property="Height" Value="76" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <!-- Rows of a list that only shows something. -->
+        <Style Selector="ListBox.plain ListBoxItem">
+            <Setter Property="Padding" Value="0,0,0,8" />
+        </Style>
+        <Style Selector="ListBox.plain ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+    </Application.Styles>
+</Application>

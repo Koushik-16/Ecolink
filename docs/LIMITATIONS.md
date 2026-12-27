@@ -1,9 +1,14 @@
 # Limitations
 
+[← Overview](../README.md) · [How to use](USER-GUIDE.md) · [Features](FEATURES.md) · **Limitations**
+
 ## In general
 
 - Versions from 0.2.0 on do not connect to 0.1.0, because they accept only the post-quantum key exchange. Update every device.
-- One PC and up to 14 Android devices per group. A second PC is refused. More Android devices are not refused, but not tested.
+- Up to 15 devices per group, PCs included. More are not refused, but not tested.
+- Several PCs need version 0.3.0 on each PC. A PC with 0.2 refuses a second one, and phones and tablets with 0.2
+  do not learn about it.
+- The screen of a PC cannot be seen on other devices yet, also not on another PC.
 - Bluetooth allows one device at most seven active connections. Without a common network, a large group is therefore not
   complete.
 - Everything happens in the local network or over Bluetooth. There is no connection over the internet.
@@ -17,7 +22,7 @@
 - A device that is switched off cannot be reached. Neither can an app that was force-stopped in the Android settings.
 - Some brands stop apps when the screen is off. EcoLink then needs the exception from battery optimisation, and
   sometimes a further switch of the brand. **Stay connected when locked** uses more battery.
-- There is no version for iPhone, iPad, Mac or Linux.
+- There is no version for iPhone, iPad or Mac.
 
 ## Calls
 
@@ -53,7 +58,6 @@
   administrator rights.
 - Restarting and shutting down do not force programs to close.
 - Choosing the sound output uses an interface that Windows does not document. An update of Windows could break it.
-- The screen of the PC cannot be seen on Android devices yet.
 - The PC cannot be unlocked from the phone, and an Android device cannot become an extra monitor: Windows allows that only
   to signed drivers.
 
@@ -67,8 +71,21 @@
 
 ## Windows
 
-- Windows 11 on x64 only. Tried on one build so far (26300). English only.
+- Windows 11 only. Tried on one build so far (26300). English only.
+- **The version for ARM has never been started on a real device.** It is built and checked, but we had no such PC.
 - The program is not signed, so Windows warns at the first start.
 - In standby Windows cuts all connections. **Stay connected while this PC is locked** keeps a PC on mains power awake; it is
   off at first.
 - The PC can release and connect Bluetooth headphones only if their driver offers it.
+
+## Linux
+
+- **Tried only on x64, inside WSL 2 on a Windows PC,** and not yet on a separate Linux PC. The version for ARM has never been started.
+- Needs glibc 2.31 or later: Ubuntu 20.04, Debian 11, Fedora 32 or newer. Alpine Linux is not supported.
+- No Bluetooth: neither as a way to other devices nor for ringing sleeping ones. A Linux PC needs a network.
+- Not in the Linux app: showing notifications of the PC on other devices, files of a phone in the file manager, moving headphones.
+- Mouse and keyboard from another device need a desktop with the RemoteDesktop portal, such as GNOME or KDE Plasma. The desktop asks
+  you once itself.
+- Some desktops, such as GNOME without an extension, show no icon in the panel. Start EcoLink again to get its window back.
+- The key of the database is a file that only your user can read; there is no TPM behind it.
+- English only.

@@ -50,7 +50,8 @@ public sealed class DeviceHub : IDisposable
         DeviceKind Kind = DeviceKind.Pc,
         Func<byte[], IDisposable?>? Advertise = null,
         string? DownloadFolder = null,
-        Func<IEnumerable<string>>? Features = null);
+        Func<IEnumerable<string>>? Features = null,
+        string Model = "Windows PC");
 
     /// <summary>Opens the database. Can take a few seconds the first time, while the TPM makes a key.</summary>
     public DeviceHub(Options options, Action<Action> dispatch)
@@ -67,6 +68,8 @@ public sealed class DeviceHub : IDisposable
             Devices.Add(new Device(peer) { LastSeen = LoadLastSeen(peer.DeviceId), IsPaused = GetSetting(PausedSetting(peer.DeviceId)) == "on" });
         }
         Device.SetLabels(Devices);
+        _off = FeatureGroups.All.Where(g => GetSetting(GroupSetting(g.Id)) == "off").Select(g => g.Id).ToHashSet();
+        _sharesFolder = Uses("files") && Uses("browse");
         Transfers = new TransferList(this);
         Notifications = new NotificationList(this);
         Clipboard = new ClipboardSync(this);
@@ -88,6 +91,7 @@ public sealed class DeviceHub : IDisposable
     /// <summary>A device sent a live stream; get its frames with <see cref="TakeStream"/>.</summary>
     public event Action<Device, StreamInfo, StreamKind, ulong>? StreamStarted;
     public event Action<ulong>? StreamEnded;
+    private readonly Dictionary<ulong, Device> _incoming = [];
     /// <summary>A device asks for a stream from this PC, or explains why it does not send one.</summary>
     public event Action<Device, StreamKind, StreamAction>? StreamControlled;
     /// <summary>The calls of a phone changed.</summary>
@@ -135,7 +139,7 @@ public sealed class DeviceHub : IDisposable
             IsDownloadFolderMissing = true;
             Directory.CreateDirectory(DownloadFolder);
         }
-        var info = new DeviceInfo(DeviceName, _options.Kind, "Windows PC", AppVersion);
+        var info = new DeviceInfo(DeviceName, _options.Kind, _options.Model, AppVersion);
         var config = new NodeConfig(info, _options.Port, _options.BindAddress, _options.Discovery, NetworkAdapters.WakeAddresses(),
             OwnFeatures, DownloadFolder);
         _listener = new Listener(this);
@@ -143,7 +147,7 @@ public sealed class DeviceHub : IDisposable
         foreach (var device in Devices.Where(d => d.IsPaused)) _node.SetPaused(device.Id, true);
         _node.SetIntroductions(ConnectsDevices);
         _node.SetStatus(_status);
-        _node.SetFileProvider(new SharedFolder(DownloadFolder));
+        _node.SetFileProvider(new SharedFolder(DownloadFolder, () => _sharesFolder));
         Transfers.Resume();
         Sync.Start();
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
@@ -283,9 +287,70 @@ public sealed class DeviceHub : IDisposable
 
     // ---- Features ----------------------------------------------------------
 
-    /// <summary>Returns false if the device is not connected.</summary>
+    private readonly HashSet<string> _off;
+    /// <summary>Read by other threads.</summary>
+    private volatile bool _sharesFolder;
+
+    private static string GroupSetting(string group) => $"feature.{group}";
+
+    /// <summary>Whether the user wants to use a group of <see cref="FeatureGroups"/> on this PC.</summary>
+    public bool Uses(string group) => !_off.Contains(group);
+
+    public void SetUses(string group, bool uses)
+    {
+        if (uses ? !_off.Remove(group) : !_off.Add(group)) return;
+        SetSetting(GroupSetting(group), uses ? "on" : "off");
+        foreach (var device in Devices)
+        {
+            device.FilterFeatures(_off);
+            if (!uses) Forget(device, group);
+        }
+        _sharesFolder = Uses("files") && Uses("browse");
+        RefreshFeatures();
+        UsesChanged?.Invoke(group);
+        if (!uses) return;
+        // What the devices missed meanwhile.
+        foreach (var device in Devices.Where(d => d.IsConnected)) Connected?.Invoke(device);
+    }
+
+    public event Action<string>? UsesChanged;
+
+    /// <summary>Nothing of a feature that was turned off stays on the screen.</summary>
+    private void Forget(Device device, string group)
+    {
+        switch (group)
+        {
+            case "player":
+                device.NowPlaying = null;
+                break;
+            case "calls":
+                (device.Calls, device.PhoneBook) = (null, null);
+                CallsChanged?.Invoke(device);
+                break;
+            case "apps":
+                device.Apps = null;
+                break;
+            case "screen":
+                ControlStream(device, StreamKind.Screen, new StreamAction.Stop(""), always: true);
+                break;
+            case "camera":
+                ControlStream(device, StreamKind.Camera, new StreamAction.Stop(""), always: true);
+                break;
+            case "sound":
+                ControlStream(device, StreamKind.SystemAudio, new StreamAction.Stop(""), always: true);
+                break;
+            case "microphone":
+                ControlStream(device, StreamKind.Microphone, new StreamAction.Stop(""), always: true);
+                break;
+        }
+    }
+
+    private bool IsUsed(FeatureMessage message) => FeatureGroups.Of(message) is not { } group || Uses(group);
+
+    /// <summary>Returns false if the device is not connected or the feature is turned off.</summary>
     public bool Send(Device device, FeatureMessage message)
     {
+        if (!IsUsed(message)) return false;
         try
         {
             Running.Send(device.Id, message);
@@ -324,8 +389,11 @@ public sealed class DeviceHub : IDisposable
     public byte[] ReadFile(Device device, string fileId, ulong offset, uint length) => Running.ReadFile(device.Id, fileId, offset, length);
 
     /// <summary>Asks a device to start, stop or change a stream.</summary>
-    public void ControlStream(Device device, StreamKind kind, StreamAction action)
+    public void ControlStream(Device device, StreamKind kind, StreamAction action) => ControlStream(device, kind, action, always: false);
+
+    private void ControlStream(Device device, StreamKind kind, StreamAction action, bool always)
     {
+        if (!always && !Uses(FeatureGroups.Of(kind))) return;
         try
         {
             Running.ControlStream(device.Id, kind, action);
@@ -532,6 +600,12 @@ public sealed class DeviceHub : IDisposable
     public string? GetSetting(string key) => _store.Get(key);
     public void SetSetting(string key, string value) => _store.Set(key, value);
 
+    /// <summary>
+    /// Something from a device could not be handled. It is left out, so that no device can end EcoLink with it.
+    /// Without a listener, as in the tests, the error is thrown.
+    /// </summary>
+    public event Action<Exception>? EventFailed;
+
     /// <summary>The disk may be full. Comes on any thread.</summary>
     public event Action<Exception>? SaveFailed;
 
@@ -546,7 +620,7 @@ public sealed class DeviceHub : IDisposable
 
     public static string AppVersion { get; } = typeof(DeviceHub).Assembly.GetName().Version?.ToString(3) ?? "";
 
-    private string[] OwnFeatures => [.. _options.Features?.Invoke() ?? BasicFeatures];
+    private string[] OwnFeatures => [.. FeatureGroups.Filter(_options.Features?.Invoke() ?? BasicFeatures, _off)];
 
     private Node Running => _node ?? throw new CoreException.Stopped();
 
@@ -592,9 +666,10 @@ public sealed class DeviceHub : IDisposable
                 var isNew = !device.IsConnected;
                 var way = address.Split(':');
                 device.IsOnBluetooth = way[0] == "bluetooth";
-                device.Through = way is ["bluetooth" or "relay", var other] ? Find(other)?.Name ?? "another device" : "";
+                device.ThroughId = way is ["bluetooth" or "relay", var other] ? other : "";
+                device.Through = device.ThroughId.Length > 0 ? Find(device.ThroughId)?.Name ?? "another device" : "";
                 device.Heard(DateTime.Now);
-                device.SetConnected(features);
+                device.SetConnected(features, _off);
                 Transfers.Check(device);
                 if (isNew)
                 {
@@ -613,7 +688,10 @@ public sealed class DeviceHub : IDisposable
                 break;
             case NodeEvent.Status(var id, var status) when Find(id) is { IsConnected: true } device:
                 device.Heard(DateTime.Now);
-                device.SetStatus(status);
+                var known = device.Features;
+                device.SetStatus(status, _off);
+                // It was turned on there: the device missed what was sent before.
+                if (!device.Features.IsSubsetOf(known)) Connected?.Invoke(device);
                 CheckBattery(device, status);
                 break;
             case NodeEvent.WakeUp(var id) when Find(id) is { } device:
@@ -627,13 +705,19 @@ public sealed class DeviceHub : IDisposable
                 if (!Sync.Handle(transfer)) TransferChanged?.Invoke(transfer);
                 break;
             case NodeEvent.StreamStarted(var id, var stream, var kind, var info):
-                if (Find(id) is { } source && StreamStarted is { } started) started(source, info, kind, stream);
+                if (Find(id) is { } source && Uses(FeatureGroups.Of(kind)) && StreamStarted is { } started)
+                {
+                    _incoming[stream] = source;
+                    source.SendsStream = true;
+                    started(source, info, kind, stream);
+                }
                 else TakeStream(stream)?.Stop();
                 break;
             case NodeEvent.StreamEnded(_, var stream, _):
+                if (_incoming.Remove(stream, out var sender)) sender.SendsStream = _incoming.ContainsValue(sender);
                 StreamEnded?.Invoke(stream);
                 break;
-            case NodeEvent.StreamControl(var id, var kind, var action) when Find(id) is { } device:
+            case NodeEvent.StreamControl(var id, var kind, var action) when Find(id) is { } device && (Uses(FeatureGroups.Of(kind)) || action is StreamAction.Stop):
                 StreamControlled?.Invoke(device, kind, action);
                 break;
             case NodeEvent.CodeClosed:
@@ -644,6 +728,8 @@ public sealed class DeviceHub : IDisposable
 
     private void Handle(Device device, FeatureMessage message)
     {
+        // A device can still send it for a moment after it was turned off.
+        if (!IsUsed(message)) return;
         switch (message)
         {
             case FeatureMessage.NowPlaying(var playing):
@@ -700,6 +786,8 @@ public sealed class DeviceHub : IDisposable
         device.LastSeen = DateTimeOffset.UtcNow;
         var hadCalls = device.Calls is { Calls.Length: > 0 };
         device.SetOffline();
+        foreach (var (stream, _) in _incoming.Where(s => s.Value == device).ToList()) _incoming.Remove(stream);
+        device.SendsStream = false;
         Transfers.Check(device);
         _asked.RemoveWhere(s => s.EndsWith(device.Id.ToLowerInvariant()));
         Sync.OnOffline(device);
@@ -721,7 +809,7 @@ public sealed class DeviceHub : IDisposable
 
     private DateTimeOffset? LoadLastSeen(string id) =>
         long.TryParse(GetSetting(LastSeenSetting(id)), CultureInfo.InvariantCulture, out var ms)
-            ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
+            ? Format.Date(ms)
             : null;
 
     /// <summary>Called by the core on its own thread. The next event waits until this returns.</summary>
@@ -730,7 +818,15 @@ public sealed class DeviceHub : IDisposable
         public void OnEvent(NodeEvent nodeEvent) => hub._dispatch(() =>
         {
             // Events still queued when the hub stops belong to connections that are gone, also if it runs again.
-            if (hub._node is not null && hub._listener == this) hub.Handle(nodeEvent);
+            if (hub._node is null || hub._listener != this) return;
+            try
+            {
+                hub.Handle(nodeEvent);
+            }
+            catch (Exception e) when (hub.EventFailed is not null)
+            {
+                hub.EventFailed(e);
+            }
         });
     }
 }

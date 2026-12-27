@@ -10,16 +10,19 @@ public sealed class DataTests : IDisposable
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     [Fact]
-    public void DatabaseKeyIsStableAndNotStoredInTheClear()
+    public void DatabaseKeyIsStableAndProtected()
     {
         var path = Path.Combine(_folder, "db.key");
         var key = DatabaseKey.LoadOrCreate(path);
         Assert.Equal(32, key.Length);
         Assert.Equal(key, DatabaseKey.LoadOrCreate(path));
-        Assert.True(File.ReadAllBytes(path).AsSpan().IndexOf(key) < 0);
+        if (OperatingSystem.IsWindows()) Assert.True(File.ReadAllBytes(path).AsSpan().IndexOf(key) < 0);
+        // Nobody else may read it.
+        else Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
         Assert.NotEqual(key, DatabaseKey.LoadOrCreate(Path.Combine(_folder, "other.key")));
     }
 
+#if WINDOWS
     [Fact]
     public async Task FirstUseByTwoCopiesAtOnceLosesNoKey()
     {
@@ -36,6 +39,7 @@ public sealed class DataTests : IDisposable
             if (CngKey.Exists(tpmKey, provider)) CngKey.Open(tpmKey, provider).Delete();
         }
     }
+#endif
 
     [Fact]
     public void ADamagedKeyFileIsReportedAndKept()
@@ -49,9 +53,11 @@ public sealed class DataTests : IDisposable
         Assert.Equal(bytes, File.ReadAllBytes(path));
     }
 
+#if WINDOWS
     [Fact]
     public void AnUnknownProgramIsNotAllowedThroughTheFirewall() =>
         Assert.False(Firewall.Allows(Path.Combine(_folder, "unknown.exe")));
+#endif
 
     [Fact]
     public void CsvEscapesNamesAndDefusesFormulas()

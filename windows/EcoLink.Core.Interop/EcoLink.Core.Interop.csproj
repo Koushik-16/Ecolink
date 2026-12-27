@@ -7,29 +7,50 @@
     <CargoProfile Condition="'$(Configuration)' == 'Release'">release</CargoProfile>
     <CargoProfile Condition="'$(Configuration)' != 'Release'">debug</CargoProfile>
     <CargoFlags Condition="'$(Configuration)' == 'Release'">--release</CargoFlags>
-    <RustDll>$(RepoRoot)target\$(CargoProfile)\ecolink_core.dll</RustDll>
+    <!-- Another processor than that of this computer gets its own folder. -->
+    <CargoTarget Condition="'$(ForLinux)' != 'true' And '$(Platform)' == 'ARM64'">aarch64-pc-windows-msvc</CargoTarget>
+    <CargoCommand>build</CargoCommand>
+    <CargoFlags Condition="'$(CargoTarget)' != ''">$(CargoFlags) --target $(CargoTarget)</CargoFlags>
+  </PropertyGroup>
+  <!-- linux/scripts/package.sh: also for ARM64, and for systems with an older C library than that of this computer. -->
+  <PropertyGroup Condition="'$(ForLinux)' == 'true' And ('$(Package)' == 'true' Or '$(Platform)' != '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)')">
+    <CargoTarget>x86_64-unknown-linux-gnu</CargoTarget>
+    <CargoTarget Condition="'$(Platform)' == 'ARM64'">aarch64-unknown-linux-gnu</CargoTarget>
+    <CargoCommand>zigbuild</CargoCommand>
+    <CargoFlags>$(CargoFlags) --target $(CargoTarget).2.31</CargoFlags>
+  </PropertyGroup>
+  <PropertyGroup>
+    <RustFile>ecolink_core.dll</RustFile>
+    <RustFile Condition="'$(ForLinux)' == 'true'">libecolink_core.so</RustFile>
+    <RustDll>$([MSBuild]::NormalizePath('$(RepoRoot)', 'target', '$(CargoTarget)', '$(CargoProfile)', '$(RustFile)'))</RustDll>
+    <Bindgen>$(RepoRoot).tools\bin\uniffi-bindgen-cs.exe</Bindgen>
+    <Bindgen Condition="'$(ForLinux)' == 'true'">$(RepoRoot).tools/bin/uniffi-bindgen-cs</Bindgen>
     <GeneratedDir>$(MSBuildThisFileDirectory)Generated\</GeneratedDir>
     <GeneratedBindings>$(GeneratedDir)ecolink_core.cs</GeneratedBindings>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.*" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.*" Condition="'$(ForLinux)' != 'true'" />
     <InternalsVisibleTo Include="EcoLink.Tests" />
     <Compile Remove="Generated\**" />
-    <None Include="$(RustDll)" Link="ecolink_core.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <Compile Remove="*.Linux.cs" Condition="'$(ForLinux)' != 'true'" />
+    <Compile Remove="*.Windows.cs;Firewall.cs" Condition="'$(ForLinux)' == 'true'" />
+    <None Include="$(RustDll)" Link="$(RustFile)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
   <!-- Builds the Rust core and its C# bindings; cargo itself skips the work when nothing changed. -->
   <Target Name="BuildRustCore" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true' And '$(SkipRustBuild)' != 'true'">
-    <Error Condition="!Exists('$(RepoRoot).tools\bin\uniffi-bindgen-cs.exe') Or !Exists('$(RepoRoot).tools\strawberry-perl')"
+    <Error Condition="'$(ForLinux)' != 'true' And (!Exists('$(Bindgen)') Or !Exists('$(RepoRoot).tools\strawberry-perl'))"
            Text="Build tools are missing. Run windows\scripts\setup.ps1 once." />
-    <Exec Command="cargo build --locked --manifest-path core\Cargo.toml -p ecolink-core --lib --features store --target-dir target $(CargoFlags)"
+    <Error Condition="'$(ForLinux)' == 'true' And !Exists('$(Bindgen)')" Text="Build tools are missing. Run linux/scripts/setup.sh once." />
+    <Exec Command="cargo $(CargoCommand) --locked --manifest-path core/Cargo.toml -p ecolink-core --lib --features store --target-dir target $(CargoFlags)"
           WorkingDirectory="$(RepoRoot)" StandardErrorImportance="high" />
   </Target>
   <Target Name="GenerateBindings" BeforeTargets="BeforeBuild" DependsOnTargets="BuildRustCore" Condition="'$(DesignTimeBuild)' != 'true'"
           Inputs="$(RustDll)" Outputs="$(GeneratedBindings)">
-    <Exec Command="&quot;$(RepoRoot).tools\bin\uniffi-bindgen-cs.exe&quot; --library &quot;$(RustDll)&quot; --out-dir &quot;$(GeneratedDir.TrimEnd('\'))&quot; --no-format"
+    <Exec Command="&quot;$(Bindgen)&quot; --library &quot;$(RustDll)&quot; --out-dir &quot;$(GeneratedDir.TrimEnd('\/'))&quot; --no-format"
           WorkingDirectory="$(CoreRoot)" />
     <Touch Files="$(GeneratedBindings)" />
   </Target>

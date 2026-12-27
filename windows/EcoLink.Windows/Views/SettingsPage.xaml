@@ -45,7 +45,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Connect my devices to each other" />
-                    <TextBlock Style="{StaticResource SecondaryText}" Text="Devices paired with this PC also connect to each other, without another code. To separate two devices, remove one on the other." />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="Devices paired with this PC also connect to each other and to your other PCs, without another code. To separate two devices, remove one on the other." />
                 </StackPanel>
                 <ToggleSwitch
                     x:Name="IntroductionSwitch"
@@ -115,6 +115,15 @@
                 </StackPanel>
                 <ToggleSwitch x:Name="SendToSwitch" Grid.Column="2" MinWidth="0" AutomationProperties.Name="Show EcoLink under Send to in Windows Explorer" Toggled="OnSendToToggled" />
             </Grid>
+            <Expander AutomationProperties.Name="Features of this PC" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                <Expander.Header>
+                    <StackPanel Padding="0,12">
+                        <TextBlock Text="Features of this PC" />
+                        <TextBlock Style="{StaticResource SecondaryText}" Text="What is off works in neither direction, and your other devices no longer show it for this PC." />
+                    </StackPanel>
+                </Expander.Header>
+                <StackPanel x:Name="Features" Spacing="12" />
+            </Expander>
             <local:CommandCard />
             <TextBlock x:Name="About" IsTextSelectionEnabled="True" Style="{StaticResource SecondaryText}" />
         </StackPanel>

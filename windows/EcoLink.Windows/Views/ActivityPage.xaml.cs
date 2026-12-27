@@ -13,7 +13,7 @@ public sealed record ActivityItem(string Glyph, string Text, string Time)
 
     public static ActivityItem From(LogEntry entry)
     {
-        var time = DateTimeOffset.FromUnixTimeMilliseconds(entry.AtMs).LocalDateTime;
+        var time = Format.Date(entry.AtMs).LocalDateTime;
         var (glyph, text) = entry.Kind switch
         {
             "paired" => ("\uE710", $"{entry.DeviceName} was paired"),

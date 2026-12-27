@@ -53,8 +53,8 @@ EcoLink also contains the .NET runtime (MIT, https://github.com/dotnet/runtime).
 - hashlink 0.12.3: MIT OR Apache-2.0, https://github.com/djc/hashlink
 - heck 0.5.0: MIT OR Apache-2.0, https://github.com/withoutboats/heck
 - hybrid-array 0.4.16: MIT OR Apache-2.0, https://github.com/RustCrypto/hybrid-array
-- if-addrs 0.16.0: MIT OR BSD-3-Clause, https://github.com/messense/if-addrs
 - if-addrs 0.15.0: MIT OR BSD-3-Clause, https://github.com/messense/if-addrs
+- if-addrs 0.16.0: MIT OR BSD-3-Clause, https://github.com/messense/if-addrs
 - indexmap 2.15.0: Apache-2.0 OR MIT, https://github.com/indexmap-rs/indexmap
 - itertools 0.15.0: MIT OR Apache-2.0, https://github.com/rust-itertools/itertools
 - itoa 1.0.19: MIT OR Apache-2.0, https://github.com/dtolnay/itoa
@@ -146,25 +146,23 @@ EcoLink also contains the .NET runtime (MIT, https://github.com/dotnet/runtime).
 - uniffi_udl 0.32.2: MPL-2.0, https://github.com/mozilla/uniffi-rs
 - untrusted 0.9.0: ISC, https://github.com/briansmith/untrusted
 - weedle2 5.0.0: MIT, https://github.com/mozilla/uniffi-rs
-- windows-link 0.2.1: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
 - windows-link 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+- windows-link 0.2.1: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
 - windows-sys 0.61.2: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
 - winnow 1.0.5: MIT, https://github.com/winnow-rs/winnow
 - x25519-dalek 3.0.0: BSD-3-Clause, https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek
 - zeroize 1.9.2: Apache-2.0 OR MIT, https://github.com/RustCrypto/utils
 - zmij 1.0.23: MIT, https://github.com/dtolnay/zmij
-- SQLCipher 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2: BSD-3-Clause, https://www.zetetic.net/sqlcipher/
-- SQLite (inside SQLCipher): Public Domain, https://www.sqlite.org
-- OpenSSL (openssl-src-400.1.0+4.1.0): Apache-2.0, https://www.openssl.org
 - CommunityToolkit.Mvvm 8.4.2: MIT, https://github.com/CommunityToolkit/dotnet
 - H.GeneratedIcons.System.Drawing 2.4.1: MIT, https://github.com/HavenDV/H.NotifyIcon
-- H.NotifyIcon.WinUI 2.4.1: MIT, https://github.com/HavenDV/H.NotifyIcon
 - H.NotifyIcon 2.4.1: MIT, https://github.com/HavenDV/H.NotifyIcon
+- H.NotifyIcon.WinUI 2.4.1: MIT, https://github.com/HavenDV/H.NotifyIcon
 - Microsoft.Web.WebView2 1.0.3719.77: LICENSE.txt, https://aka.ms/webview
 - Microsoft.Win32.SystemEvents 10.0.0: MIT, https://dot.net/
 - Microsoft.Windows.AI.MachineLearning 2.5.103: license.txt, https://github.com/microsoft/windowsml
-- Microsoft.Windows.SDK.BuildTools.MSIX 1.7.251221100: sdk_license.txt, https://aka.ms/WinSDKProjectURL
 - Microsoft.Windows.SDK.BuildTools 10.0.26100.4654: https://aka.ms/WinSDKLicenseURL, https://aka.ms/WinSDKProjectURL
+- Microsoft.Windows.SDK.BuildTools.MSIX 1.7.251221100: sdk_license.txt, https://aka.ms/WinSDKProjectURL
+- Microsoft.WindowsAppSDK 2.7.2: license.txt, https://github.com/microsoft/windowsappsdk
 - Microsoft.WindowsAppSDK.AI 2.7.2: license.txt, https://github.com/microsoft/windowsappsdk
 - Microsoft.WindowsAppSDK.Base 2.7.2: license.txt, https://github.com/microsoft/windowsappsdk
 - Microsoft.WindowsAppSDK.DWrite 2.7.2: license.txt, https://aka.ms/WindowsAppSDK
@@ -175,16 +173,16 @@ EcoLink also contains the .NET runtime (MIT, https://github.com/dotnet/runtime).
 - Microsoft.WindowsAppSDK.Search 2.7.2: license.txt, https://github.com/microsoft/windowsappsdk
 - Microsoft.WindowsAppSDK.Widgets 2.7.2: license.txt, https://github.com/microsoft/windowsappsdk
 - Microsoft.WindowsAppSDK.WinUI 2.7.2: license.txt, https://github.com/microsoft/windowsappsdk
-- Microsoft.WindowsAppSDK 2.7.2: license.txt, https://github.com/microsoft/windowsappsdk
 - NAudio.Core 2.2.1: MIT, https://github.com/naudio/NAudio
 - NAudio.Wasapi 2.2.1: MIT, https://github.com/naudio/NAudio
+- OpenSSL (openssl-src-400.1.0+4.1.0): Apache-2.0, https://www.openssl.org
 - QRCoder 1.10.0: MIT
+- SQLCipher 421.0.0+sqlcipher-4.21.0-sqlite-3.54.1-libtomcrypt-1.18.2: BSD-3-Clause, https://www.zetetic.net/sqlcipher/
+- SQLite (inside SQLCipher): Public Domain, https://www.sqlite.org
 - System.Drawing.Common 10.0.0: MIT, https://github.com/dotnet/winforms
 - System.Numerics.Tensors 9.0.0: MIT, https://dot.net/
 - System.Security.Cryptography.ProtectedData 10.0.16: MIT, https://dot.net/
-
-
-Licence texts
+- ZXing.Net 0.16.11: Apache-2.0, https://github.com/micjahn/ZXing.Net/
 
 ==============================================================================
 For: anstyle 1.0.15, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9
@@ -4059,7 +4057,7 @@ The Rand project includes code from the Rust project
 published under these same licenses.
 
 ==============================================================================
-For: OpenSSL (openssl-src-400.1.0+4.1.0), rand 0.10.5
+For: OpenSSL (openssl-src-400.1.0+4.1.0), rand 0.10.5, ZXing.Net 0.16.11
 
 Apache License
                         Version 2.0, January 2004
@@ -8500,9 +8498,7 @@ license and copyright terms herein.
 The LLVM Compiler Infrastructure
 
 ==============================================================================
-LLVM Release License
-==============================================================================
-University of Illinois/NCSA
+For: University of Illinois/NCSA
 Open Source License
 
 Copyright (c) 2003-2017 University of Illinois at Urbana-Champaign.
@@ -8544,9 +8540,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
 SOFTWARE.
 
 ==============================================================================
-Copyrights and Licenses for Third Party Software Distributed with LLVM:
-==============================================================================
-The LLVM software contains code written by third parties.  Such software will
+For: The LLVM software contains code written by third parties.  Such software will
 have its own individual LICENSE.TXT file in the directory in which it appears.
 This file will describe the copyrights, license, and restrictions which apply
 to that code.
@@ -13445,6 +13439,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
 ==============================================================================
 For: ctutils 0.4.9
 

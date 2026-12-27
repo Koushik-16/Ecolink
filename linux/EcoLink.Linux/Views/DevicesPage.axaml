@@ -1,0 +1,52 @@
+<local:PageView
+    x:Class="EcoLink.Linux.Views.DevicesPage"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.Linux.Views">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <StackPanel MaxWidth="900" Margin="24" Spacing="12">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="title" Text="Devices" />
+                <Button Grid.Column="1" Classes="accent" Click="OnPair" Content="Pair a device" />
+            </Grid>
+            <local:ProblemsView ForPc="True" />
+            <local:MapView x:Name="Map" />
+            <ItemsControl x:Name="List">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="core:Device">
+                        <Border Margin="0,0,0,8" Classes="card" Loaded="OnCardLoaded">
+                            <StackPanel Spacing="10">
+                                <Button Padding="4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Classes="quiet" Click="OnOpen" AutomationProperties.Name="{Binding Label}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                                        <PathIcon Width="28" Height="28" Data="{Binding Kind, Converter={x:Static local:Ui.KindIcon}}" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Classes="strong" Text="{Binding Label}" TextWrapping="Wrap" />
+                                            <TextBlock Classes="secondary" Text="{Binding StatusText}" />
+                                            <TextBlock Classes="secondary" IsVisible="{Binding DetailText, Converter={x:Static local:Ui.HasText}}" Text="{Binding DetailText}" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{Binding BatteryText}" />
+                                    </Grid>
+                                </Button>
+                                <WrapPanel ItemSpacing="8" LineSpacing="8">
+                                    <Button Click="OnMirror" Content="Mirror screen" IsVisible="{Binding CanMirror}" />
+                                    <Button Click="OnSend" Content="Send files" />
+                                    <Button Click="OnBrowse" Content="Files" IsVisible="{Binding CanBrowse}" />
+                                    <Button Click="OnCall" Content="Ring" IsEnabled="{Binding CanCall}" ToolTip.Tip="Lets the device ring, so that you find it" />
+                                    <Button Click="OnConnection" Content="{Binding ConnectionAction}" />
+                                    <Button Click="OnOpen" Content="More" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Border x:Name="Empty" Classes="card">
+                <StackPanel Spacing="8">
+                    <TextBlock Classes="strong" Text="No device yet" />
+                    <TextBlock Classes="secondary" Text="Install EcoLink on your phone or tablet, connect it to the same Wi-Fi or hotspot, and press Pair a device. Another PC works too." />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</local:PageView>

@@ -167,7 +167,8 @@ public sealed class CallBookTests : HubTest
     {
         var folder = Directory.CreateDirectory(Path.Combine(_root, "data")).FullName;
         foreach (var name in new[] { "db.key", "ecolink.db", "ecolink.db-wal" }) File.WriteAllText(Path.Combine(folder, name), name);
-        using (File.Open(Path.Combine(folder, "ecolink.db-wal"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        // Linux moves a file also while it is open.
+        if (OperatingSystem.IsWindows()) using (File.Open(Path.Combine(folder, "ecolink.db-wal"), FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             Assert.ThrowsAny<IOException>(() => DatabaseKey.MoveToBackup(folder));
         }

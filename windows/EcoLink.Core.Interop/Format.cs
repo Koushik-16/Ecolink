@@ -19,10 +19,19 @@ public static class Format
         return $"{value.ToString(digits, CultureInfo.CurrentCulture)} {units[unit]}";
     }
 
+    /// <summary>Times come from other devices, so they can be anything: impossible ones become the nearest possible one.</summary>
+    public static DateTimeOffset Date(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(unixMs, 0, MaxUnixMs));
+
+    /// <summary>The end of the year 9000, so that no time zone leads out of what .NET can show.</summary>
+    private const long MaxUnixMs = 221_845_392_000_000;
+
+    /// <summary>How long ago it was, but never less than nothing.</summary>
+    public static TimeSpan Since(long unixMs) => DateTimeOffset.UtcNow - Date(unixMs) is { Ticks: > 0 } passed ? passed : TimeSpan.Zero;
+
     /// <summary>The time today, otherwise the date.</summary>
     public static string Time(long unixMs)
     {
-        var time = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).LocalDateTime;
+        var time = Date(unixMs).LocalDateTime;
         return time.Date == DateTime.Today ? $"{time:t}" : time.Year == DateTime.Today.Year ? $"{time:d MMM}" : $"{time:d}";
     }
 }

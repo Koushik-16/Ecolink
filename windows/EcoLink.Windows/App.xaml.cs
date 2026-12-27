@@ -19,7 +19,7 @@ public partial class App : Application
     private PcSound? _sound;
     private AwayLock? _awayLock;
     private PcNotifications? _notifications;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _reminders, _status;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _reminders, _status, _checks;
     private Toasts? _toasts;
     private readonly Dictionary<Device, IDisposable> _speakers = [];
 
@@ -32,7 +32,12 @@ public partial class App : Application
         _showRequest = showRequest;
         _startHidden = startHidden;
         InitializeComponent();
-        UnhandledException += (_, e) => Report(e.Exception);
+        UnhandledException += (_, e) =>
+        {
+            Report(e.Exception);
+            // One page that fails must not end the connections, transfers and calls of all devices.
+            e.Handled = _window is not null;
+        };
     }
 
     /// <summary>ECOLINK_TEST_PORT keeps a test copy off the network: only this PC can reach it.</summary>
@@ -46,6 +51,8 @@ public partial class App : Application
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EcoLink");
 
     public static DeviceHub Hub { get; private set; } = null!;
+    /// <summary>Null until EcoLink has started.</summary>
+    public static ProblemList? Problems { get; private set; }
     public static ClipboardService ClipboardService { get; private set; } = null!;
     public static MainWindow Window => ((App)Current)._window!;
 
@@ -64,6 +71,7 @@ public partial class App : Application
                 Discovery: TestPort is null, Advertise: WakeBeacon.Start, DownloadFolder: WindowsSettings.DefaultDownloadFolder,
                 Features: AudioLink.WithSound), action => dispatcher.TryEnqueue(() => action())));
             Hub.SaveFailed += Report;
+            Hub.EventFailed += Report;
             Hub.Called += device => RingWindow.Ring(device.Name);
             Hub.StreamStarted += OnStreamStarted;
             Hub.StreamControlled += OnStreamControlled;
@@ -95,6 +103,7 @@ public partial class App : Application
             _awayLock = new AwayLock(dispatcher);
             _notifications = new PcNotifications(dispatcher);
             Hub.Start();
+            Problems = new ProblemList(Hub, new WindowsHelp());
             StayAwake();
             Hub.Devices.CollectionChanged += (_, e) =>
             {
@@ -134,6 +143,16 @@ public partial class App : Application
         _status.Interval = TimeSpan.FromSeconds(2);
         _status.Tick += (_, _) => Hub.Refresh(DateTime.Now);
         _status.Start();
+        _checks = dispatcher.CreateTimer();
+        _checks.Interval = TimeSpan.FromMinutes(1);
+        _checks.Tick += (_, _) => _ = Problems.CheckAsync();
+        _checks.Start();
+        // The user may have repaired something in another window, or answered the question of the firewall.
+        _window.Activated += (_, e) =>
+        {
+            if (e.WindowActivationState != WindowActivationState.Deactivated) _ = Problems.CheckAsync();
+        };
+        _ = Problems.CheckAsync();
         _window.ShowApp();
         SendTo.Listen(_name + "-send", dispatcher, files => _window.SendFiles(files));
         if (_files is not null) _window.SendFiles(_files);
@@ -181,6 +200,8 @@ public partial class App : Application
     {
         const StreamKind kind = StreamKind.SystemAudio;
         if (_speakers.Remove(device, out var old)) old.Dispose();
+        // Two PCs that play each other's sound would howl.
+        if (AudioLink.IsPlaying(device, kind)) Hub.ControlStream(device, kind, new StreamAction.Stop(""));
         try
         {
             var format = new NAudio.Wave.WaveFormat(48000, 16, 2);
@@ -214,6 +235,7 @@ public partial class App : Application
         var app = (App)Current;
         app._battery?.Dispose();
         app._reminders?.Stop();
+        app._checks?.Stop();
         app._bluetooth?.Dispose();
         app._headphones?.Dispose();
         app._sound?.Dispose();
@@ -228,16 +250,5 @@ public partial class App : Application
         app.Exit();
     }
 
-    internal static void Report(Exception e)
-    {
-        try
-        {
-            Directory.CreateDirectory(DataDirectory);
-            File.AppendAllText(Path.Combine(DataDirectory, "errors.log"), $"{DateTimeOffset.Now:u} {e}\n\n");
-        }
-        catch (IOException)
-        {
-            // Nothing more can be done.
-        }
-    }
+    internal static void Report(Exception e) => DataFiles.LogError(DataDirectory, e);
 }

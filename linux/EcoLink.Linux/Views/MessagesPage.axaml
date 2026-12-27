@@ -1,0 +1,61 @@
+<local:PageView
+    x:Class="EcoLink.Linux.Views.MessagesPage"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:core="using:EcoLink.Core"
+    xmlns:local="using:EcoLink.Linux.Views">
+    <Grid x:Name="Parts" Margin="16" ColumnDefinitions="300,*" ColumnSpacing="12">
+        <DockPanel x:Name="ListPart">
+            <Grid Margin="0,0,0,8" ColumnDefinitions="*,Auto" DockPanel.Dock="Top">
+                <TextBlock Classes="title" Text="Messages" />
+                <Button Grid.Column="1" Click="OnNew" Content="New" />
+            </Grid>
+            <local:ProblemsView x:Name="Problems" DockPanel.Dock="Top" />
+            <Panel>
+                <TextBlock x:Name="Empty" Classes="secondary" Text="Text messages of your phone appear here while it is connected and allows them." />
+                <ListBox x:Name="List" Background="Transparent" SelectionChanged="OnSelected">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="core:Conversation">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8">
+                                <TextBlock Classes="strong" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding Time}" />
+                                <TextBlock Grid.Row="1" Classes="secondary" MaxLines="1" Text="{Binding LastText}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Classes="strong" HorizontalAlignment="Right" IsVisible="{Binding HasUnread}" Text="{Binding Unread}" />
+                                <TextBlock Grid.Row="2" Classes="secondary" Text="{Binding Device.Label}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Panel>
+        </DockPanel>
+        <DockPanel x:Name="ChatPart" Grid.Column="1">
+            <StackPanel Margin="0,0,0,8" DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8">
+                <Button x:Name="BackButton" Classes="quiet" Click="OnBack" AutomationProperties.Name="Back"><PathIcon Data="{StaticResource Back}" /></Button>
+                <TextBlock x:Name="ChatTitle" VerticalAlignment="Center" Classes="section" />
+            </StackPanel>
+            <TextBlock x:Name="Note" Margin="0,4" Classes="secondary" DockPanel.Dock="Bottom" />
+            <Grid Margin="0,8,0,0" ColumnDefinitions="*,Auto" ColumnSpacing="8" DockPanel.Dock="Bottom">
+                <TextBox x:Name="Box" MaxHeight="120" AcceptsReturn="True" PlaceholderText="Text message" TextWrapping="Wrap" />
+                <Button x:Name="SendButton" Grid.Column="1" Classes="accent" Click="OnSend" Content="Send" />
+            </Grid>
+            <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <Button x:Name="OlderButton" HorizontalAlignment="Center" Classes="quiet" Click="OnOlder" Content="Older messages" />
+                    <ItemsControl x:Name="Messages">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="core:SmsMessage">
+                                <Border Margin="0,0,0,6" MaxWidth="440" Classes="card" HorizontalAlignment="{Binding Outgoing, Converter={x:Static local:MessagesPage.Side}}">
+                                    <StackPanel>
+                                        <TextBlock Classes="secondary" IsVisible="{Binding Sender, Converter={x:Static local:Ui.HasText}}" Text="{Binding Sender}" />
+                                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="secondary" Text="{Binding ., Converter={x:Static local:MessagesPage.Detail}}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</local:PageView>

@@ -27,7 +27,7 @@ public sealed partial class CallCard(CallInfo call, bool canText, bool hasAction
 
     /// <summary>The clocks of the phone and this PC can differ a little.</summary>
     private string Time => Call.ConnectedAtMs <= 0 ? ""
-        : $" · {TimeSpan.FromSeconds(Math.Max(0, (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - Call.ConnectedAtMs) / 1000)):h\\:mm\\:ss}";
+        : $" · {Format.Since(Call.ConnectedAtMs):h\\:mm\\:ss}";
 
     public void Tick() => OnPropertyChanged(nameof(Detail));
 
@@ -45,7 +45,7 @@ public sealed partial class CallCard(CallInfo call, bool canText, bool hasAction
 
 public sealed record RecentCard(RecentCallInfo Call)
 {
-    private DateTime At => DateTimeOffset.FromUnixTimeMilliseconds(Call.AtMs).LocalDateTime;
+    private DateTime At => Format.Date(Call.AtMs).LocalDateTime;
 
     public string Kind => Call.Kind switch
     {

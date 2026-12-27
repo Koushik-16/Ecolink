@@ -1,6 +1,8 @@
 # Building
 
-Both apps contain the same Rust core. Install [rustup](https://rustup.rs) first.
+[← Overview](../README.md) · [Specifications](SPECIFICATIONS.md) · **Building**
+
+All apps contain the same Rust core. Install [rustup](https://rustup.rs) first.
 
 ## Android
 
@@ -34,13 +36,34 @@ folder:
     dotnet test windows/EcoLink.Tests
 
 `setup.ps1` is needed once. It puts a portable Perl, checked by its checksum, and `uniffi-bindgen-cs` into `.tools`.
-`windows\scripts\release.ps1` makes the single `.exe`.
+`windows\scripts\release.ps1` makes the single `.exe` for x64.
+
+**For ARM64:** `release.ps1 -Platform ARM64` needs the ARM64 build tools of Visual Studio. Without them, build the core on Linux or in WSL and
+hand it over:
+
+    linux/scripts/setup.sh
+    linux/scripts/windows-arm64-core.sh
+    windows\scripts\release.ps1 -Platform ARM64 -Core <path to ecolink_core.dll>
+
+## Linux
+
+Needs a 64-bit Linux or WSL 2 with the .NET SDK 10, rustup, python3, make, Perl and a C compiler. In the top folder:
+
+    linux/scripts/setup.sh
+    dotnet build linux/EcoLink.Linux
+    dotnet test linux/EcoLink.Linux.Tests
+    linux/scripts/package.sh x64        # or arm64: makes the .deb and the .tar.gz in artifacts/
+
+`setup.sh` is needed once. It puts Zig, checked by its checksum, and the other tools into `.tools`; nothing is installed for the whole system. Zig links the
+core against an old glibc, so that the packages also run on older systems, and builds for ARM64 on any PC.
 
 ## Tests
 
 | What | Command |
 | --- | --- |
 | Core | `cargo test` in `core/` (`--features store` for the database of the PC) |
+| Windows, and what both PC apps share | `dotnet test windows/EcoLink.Tests` |
+| Linux pages and services | `dotnet test linux/EcoLink.Linux.Tests` on a desktop, or with `xvfb-run` |
 | Android logic and screens | `./gradlew :app:testPlayDebugUnitTest` in `android/` |
 | Pictures of the screens | `./gradlew :app:recordRoborazziPlayDebug`, then see `app/build/outputs/roborazzi` |
 | Android on a device | `./gradlew :app:connectedPlayDebugAndroidTest` |
@@ -52,5 +75,5 @@ Without a second device, the test peer stands in for a PC. It prints a code for 
 
 ## Changing the core
 
-Both apps depend on it. Never change protocol field numbers, close codes, the `ecolink:` prefix, or the hash and
-exporter labels without changing both apps. Then run the tests of the core and of both apps.
+All apps depend on it. Never change protocol field numbers, close codes, the `ecolink:` prefix, or the hash and
+exporter labels without changing every app. Then run the tests of the core and of all apps.

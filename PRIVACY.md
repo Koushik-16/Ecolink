@@ -1,9 +1,20 @@
 # Data and privacy
 
-*EcoLink 0.2 for Android and Windows. Last changed: 27 December 2026.*
+[← Overview](README.md) · [How to use](docs/USER-GUIDE.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
+
+<img src="docs/images/private.svg" width="100%" alt="Data goes only from one of your devices to another, encrypted from end to end">
+
+*EcoLink 0.3 for Android, Windows and Linux. Last changed: 27 December 2026.*
 
 **In short: EcoLink collects nothing. There is no account, no server of ours, no advertising and no statistics. Your
 data goes only from one of your own paired devices to another, encrypted.**
+
+| | |
+| --- | --- |
+| 🚫 **Not collected** | Anything. The developer receives nothing |
+| 📱 **Stays on your devices** | Paired devices, settings, activity log, history of the clipboard |
+| 🔁 **Goes between your devices** | Only what you send, and what you have allowed |
+| 🗑️ **How to delete it** | Remove the device, clear the log, or uninstall EcoLink |
 
 ## What the developer receives
 
@@ -12,7 +23,7 @@ The developer cannot see who uses EcoLink, or which devices are linked.
 
 ## What your devices send to each other
 
-Only between devices that you have paired by QR code, or that your own PC has introduced to each other:
+Only between devices that you have paired by QR code, or that your own PCs have introduced to each other:
 
 | Data | When | Kept by the receiving device |
 | --- | --- | --- |
@@ -31,7 +42,7 @@ Only between devices that you have paired by QR code, or that your own PC has in
 | Screen, camera, microphone, sound | Only while you share it. Android shows this at all times | No |
 
 "No" means: kept in memory while it is needed, and never written to storage by EcoLink on Android. The Windows app
-is described [below](#what-is-stored-on-the-windows-pc).
+is described [below](#what-is-stored-on-the-windows-pc), and [the Linux app](#what-is-stored-on-the-linux-pc) too.
 
 ## What is stored on the Android device
 
@@ -59,13 +70,26 @@ Everything is in `%LOCALAPPDATA%\EcoLink`, unless the table names another folder
 | Key of the database, `db.key` | Wrapped by a key in the TPM, or by DPAPI for your Windows account | With the database |
 | Commands, and what they start | Same database | Until you delete them |
 | If **files in Windows Explorer** is switched on: names, sizes and dates of the device's files, and copies of those you opened, in `%USERPROFILE%\EcoLink devices` | **Not encrypted** by EcoLink | Until you switch it off or unpair the device; renewed at every start. A file that a program has open at that moment stays until you close it and switch this on and off again |
-| Technical errors, `errors.log`. Contains no messages or contacts on purpose, but can contain file paths | **Not encrypted** | Until you delete it |
-| Position of the window, `window.txt`, and icons of apps that sent notifications, `icons\` | **Not encrypted** | Until you delete them |
+| Technical errors, `errors.log`. Contains no messages or contacts on purpose, but can contain file paths. It is never sent | **Not encrypted** | The newest 2 MB, or until you delete it |
+| Position of the window, `window.txt`, and icons of apps that sent notifications, `icons\` | **Not encrypted** | At most 300 icons, or until you delete them |
 | The old database after "Start fresh", `backup-…` | Encrypted | Until you delete it |
 
 Contacts, calls, text messages and notifications of the phone are only in memory, and gone when EcoLink closes. If you let
 EcoLink show the notifications of the PC on your devices, it reads them every 2 seconds and keeps them only in memory. Received and
 synchronised files are ordinary files in the folder you chose. Delete the folders above to remove everything else.
+
+## What is stored on the Linux PC
+
+Everything is in `~/.local/share/ecolink`, which only your user can open:
+
+| Data | Protection | Kept |
+| --- | --- | --- |
+| Paired devices, settings, notes, reminders, commands, activity log, clipboard history | `ecolink.db`, encrypted with SQLCipher | As on Windows |
+| Key of the database, `db.key` | Only your user can read the file. It is **not** protected further | With the database |
+| Technical errors, `errors.log`, and icons of apps that sent notifications, `icons/` | **Not encrypted** | At most 2 MB of errors and 300 icons |
+| Whether EcoLink starts with your session | `~/.config/autostart/ecolink.desktop` | Until you turn it off |
+
+The clipboard history leaves out texts that a password manager has marked as secret.
 
 ## Permissions on Android
 
@@ -91,6 +115,7 @@ Each one is optional unless marked. Without it only that feature is missing.
 
 ## Your choices
 
+- Turn off whole features under **Settings > Features**, on each device. Then nothing of them is sent or shown.
 - Disconnect a device for a while, or remove it. Removing it also removes this one there.
 - Withdraw any permission in the Android settings.
 - Clear the activity log and the clipboard history in the app. The log can be exported before.

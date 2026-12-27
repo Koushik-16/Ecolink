@@ -58,8 +58,8 @@ public sealed class Toasts : IDisposable
             .AddText(info.Title.Length > 0 ? info.Title : info.AppName)
             .AddText(info.Text.Length > MaxText ? info.Text[..MaxText] : info.Text)
             .SetAttributionText(item.Source)
-            .SetTimeStamp(DateTimeOffset.FromUnixTimeMilliseconds(info.PostedAtMs).LocalDateTime);
-        if (IconFile(info) is { } icon) toast.SetAppLogoOverride(new Uri(icon));
+            .SetTimeStamp(Format.Date(info.PostedAtMs).LocalDateTime);
+        if (DataFiles.Icon(App.DataDirectory, info.IconPng) is { } icon) toast.SetAppLogoOverride(new Uri(icon));
         var hasReply = false;
         foreach (var (index, button) in info.Buttons.Take(MaxButtons).Index())
         {
@@ -97,7 +97,7 @@ public sealed class Toasts : IDisposable
 
     private void OnCallsChanged(Device phone)
     {
-        var ringing = phone.Calls?.Calls.Where(c => c.State == "ringing").ToDictionary(c => $"{phone.Id} {c.Id}") ?? [];
+        var ringing = phone.Calls?.Calls.Where(c => c.State == "ringing").DistinctBy(c => c.Id).ToDictionary(c => $"{phone.Id} {c.Id}") ?? [];
         foreach (var gone in _ringing.Where(id => id.StartsWith(phone.Id) && !ringing.ContainsKey(id)).ToList())
         {
             _ringing.Remove(gone);
@@ -133,7 +133,7 @@ public sealed class Toasts : IDisposable
             .AddArgument("open", "calls")
             .AddText($"Missed call from {(call.Name.Length > 0 ? call.Name : call.Number.Length > 0 ? call.Number : "a hidden number")}")
             .SetAttributionText($"On {phone.Name}")
-            .SetTimeStamp(DateTimeOffset.FromUnixTimeMilliseconds(call.AtMs).LocalDateTime);
+            .SetTimeStamp(Format.Date(call.AtMs).LocalDateTime);
         if (call.Number.Length > 0)
         {
             toast.AddButton(PersonButton("Call back", "call", phone.Id, call.Number, call.Name));
@@ -267,21 +267,4 @@ public sealed class Toasts : IDisposable
 
     /// <summary>Windows allows only short tags.</summary>
     private static string Short(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
-
-    /// <summary>Notifications can only show pictures from files.</summary>
-    private static string? IconFile(NotificationInfo info)
-    {
-        if (info.IconPng.Length == 0) return null;
-        try
-        {
-            var folder = Directory.CreateDirectory(Path.Combine(App.DataDirectory, "icons")).FullName;
-            var file = Path.Combine(folder, Convert.ToHexString(SHA256.HashData(info.IconPng))[..32] + ".png");
-            if (!File.Exists(file)) File.WriteAllBytes(file, info.IconPng);
-            return file;
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-    }
 }

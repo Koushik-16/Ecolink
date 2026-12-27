@@ -8,6 +8,10 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     public string Id { get; } = record.DeviceId;
     public DeviceKind Kind { get; private set; } = record.Kind;
 
+    /// <summary>Its screen, camera or sound arrives here now.</summary>
+    [ObservableProperty]
+    public partial bool SendsStream { get; internal set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Title))]
     public partial string Name { get; private set; } = record.Name;
@@ -202,6 +206,9 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusText))]
     public partial string Through { get; internal set; } = "";
 
+    /// <summary>The id of that device, or empty.</summary>
+    internal string ThroughId { get; set; } = "";
+
     public string NetworkText => (IsConnected, Status?.Network) switch
     {
         (true, "wifi") => $"Wi-Fi{Signal(Status.WifiSignal)}",
@@ -238,17 +245,32 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
         Model = peer.Model;
     }
 
-    internal void SetConnected(IEnumerable<string> features)
+    /// <summary>Everything the device offers, also what is turned off here.</summary>
+    private string[] _offered = [];
+
+    internal bool Offers(IEnumerable<string> features) => IsConnected && features.Any(_offered.Contains);
+
+    /// <summary>Leaves out what the user turned off on this PC.</summary>
+    internal void FilterFeatures(IReadOnlySet<string> off)
     {
-        Features = features.ToHashSet();
+        var features = FeatureGroups.Filter(_offered, off).ToHashSet();
+        if (!Features.SetEquals(features)) Features = features;
+    }
+
+    internal void SetConnected(string[] features, IReadOnlySet<string> off)
+    {
+        _offered = features;
+        FilterFeatures(off);
         IsConnected = true;
     }
 
-    internal void SetStatus(DeviceStatus status)
+    internal void SetStatus(DeviceStatus status, IReadOnlySet<string> off)
     {
         Status = status;
-        // Changes while connected, when the user allows something on the device.
-        if (status.Features.Length > 0 && !Features.SetEquals(status.Features)) Features = status.Features.ToHashSet();
+        // Changes while connected, when the user allows or turns off something on the device.
+        if (status.Features.Length == 0) return;
+        _offered = status.Features;
+        FilterFeatures(off);
     }
 
     internal void SetOffline()
