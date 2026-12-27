@@ -16,12 +16,16 @@ pub(crate) enum WireError {
     Invalid,
 }
 
-pub(crate) async fn send_frame(stream: &mut SendStream, message: &impl Message) -> Result<(), WireError> {
+pub(crate) fn frame(message: &impl Message) -> Vec<u8> {
     let mut frame = vec![0; 4];
     message.encode(&mut frame).expect("a Vec grows as needed");
     let length = (frame.len() - 4) as u32;
     frame[..4].copy_from_slice(&length.to_be_bytes());
-    stream.write_all(&frame).await.map_err(|_| WireError::Closed)
+    frame
+}
+
+pub(crate) async fn send_frame(stream: &mut SendStream, message: &impl Message) -> Result<(), WireError> {
+    stream.write_all(&frame(message)).await.map_err(|_| WireError::Closed)
 }
 
 pub(crate) async fn receive_frame<M: Message + Default>(

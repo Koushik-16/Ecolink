@@ -1,15 +1,16 @@
 //! One running EcoLink device: accepts and opens sessions, pairs, reconnects.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use quinn::{Connection, ConnectionError, Endpoint, EndpointConfig, Incoming, RecvStream, SendStream, VarInt};
 use tokio::runtime::{Handle, Runtime};
-use tokio::sync::{Notify, Semaphore, mpsc as queue, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, Semaphore, mpsc as queue, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -25,21 +26,31 @@ use crate::proto::browse_response::Response;
 use crate::proto::stream_control::StreamAction;
 use crate::proto::stream_header::Content;
 use crate::proto::{DeviceStatus, FolderPage, StreamInfo};
-use crate::radio::{self, Radio, RadioChannel, RadioLink, is_radio, without_live};
+use crate::radio::{self, Radio, RadioChannel, RadioLink, is_radio, is_virtual, without_live};
 use crate::transfer::{self, FileSource, Transfer, Transfers, Wish};
 use crate::{
-    CoreError, DeviceInfo, DeviceKind, PairingCode, PeerRecord, WakeCall, discovery, net, tls, wake, wire,
+    CoreError, DeviceInfo, DeviceKind, PairingCode, PeerRecord, WakeCall, discovery, net, relay, tls, wake, wire,
 };
 
 const PROTOCOL_VERSION: u32 = 1;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const GREETING_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the direct way is tried alone, before another device helps out.
+const HEAD_START: Duration = Duration::from_secs(1);
+/// For a greeting, while others have to wait for it.
+const GATE_TIMEOUT: Duration = Duration::from_secs(5);
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// While the way leads through another device.
+const MAX_DETOUR_BACKOFF: Duration = Duration::from_secs(10);
+/// Between two comparisons of ways.
+const COMPARE_INTERVAL: Duration = Duration::from_secs(20);
+/// Round trips per way. The shortest one counts.
+const PROBES: usize = 5;
 /// How often to ask a device whose user has disconnected this one.
 const PAUSED_RETRY: Duration = Duration::from_secs(15);
 /// A session shorter than this does not reset the reconnect delay.
-const STABLE_SESSION: Duration = Duration::from_secs(10);
+pub(crate) const STABLE_SESSION: Duration = Duration::from_secs(10);
 /// Reading a large folder or a video thumbnail can take a while.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
@@ -180,6 +191,7 @@ impl Node {
             .map_err(network_error)?
         };
 
+        let (events, event_thread) = deliver_events(listener).map_err(network_error)?;
         let accepting = [endpoint.clone(), radio_endpoint.clone()];
         let inner = Arc::new(Inner {
             id: device_id(&identity.sign_public),
@@ -197,8 +209,12 @@ impl Node {
             endpoint: Mutex::new(Some(endpoint)),
             sockets: Mutex::new((None, vec![socket])),
             radio,
+            channels: Mutex::default(),
             radio_endpoint: Mutex::new(Some(radio_endpoint)),
-            listener,
+            events,
+            event_thread,
+            attempts: AtomicU64::new(1),
+            gates: Mutex::default(),
             tasks: runtime.handle().clone(),
             peers: Mutex::new(peers.into_iter().map(|p| (p.device_id.clone(), p)).collect()),
             sessions: Mutex::default(),
@@ -482,7 +498,7 @@ impl Node {
     ) -> Result<Arc<MediaSender>, CoreError> {
         let connection = self.inner.network_connection(&device_id)?;
         let inner = self.inner.clone();
-        self.run(async move { media::open(&inner, connection, kind, info).await })?
+        self.run(async move { media::open(inner, device_id, connection, kind, info).await })?
             .ok_or(CoreError::ConnectionLost)
     }
 
@@ -519,7 +535,15 @@ impl Node {
         // The port is free only when every handle to the socket is gone. Wait
         // for that, so a node started right after this one gets the same port.
         runtime.shutdown_timeout(Duration::from_secs(2));
-        lock(&self.inner.sessions).clear();
+        let ended = (std::mem::take(&mut *lock(&self.inner.sessions)), std::mem::take(&mut *lock(&self.inner.channels)));
+        drop(ended);
+        // The app gets all events before this returns, except when it stops the node
+        // from within one.
+        if std::thread::current().id() != self.inner.event_thread {
+            let (done, delivered) = mpsc::channel();
+            let _ = self.inner.events.send(Notice::Flush(done));
+            let _ = delivered.recv_timeout(Duration::from_secs(2));
+        }
     }
 }
 
@@ -581,9 +605,14 @@ pub(crate) struct Inner {
     /// The network chosen by the app, and handles to all sockets that have to use it.
     sockets: Mutex<(Option<u64>, Vec<UdpSocket>)>,
     pub(crate) radio: Arc<Radio>,
+    /// Where datagrams go, by connection and number.
+    pub(crate) channels: Mutex<HashMap<(usize, u32), relay::Exit>>,
     /// The same for sessions over Bluetooth.
     radio_endpoint: Mutex<Option<Endpoint>>,
-    listener: Arc<dyn NodeListener>,
+    events: mpsc::Sender<Notice>,
+    event_thread: ThreadId,
+    attempts: AtomicU64,
+    gates: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     pub(crate) tasks: Handle,
     // Lock order: peers, then sessions, then links or paused. Events are sent unlocked.
     pub(crate) peers: Mutex<HashMap<String, PeerRecord>>,
@@ -604,13 +633,28 @@ pub(crate) struct Inner {
 }
 
 pub(crate) struct Session {
-    connection: Connection,
+    pub(crate) connection: Connection,
     /// Messages for the control stream.
     outbox: queue::UnboundedSender<Body>,
     /// When something arrived last, or shortly after.
     heard: Instant,
     /// When the app at the other end started, in its own time. 0 if it did not say.
     started: u64,
+    attempt: Attempt,
+    /// Other devices it is directly connected with.
+    pub(crate) reaches: Vec<proto::Reach>,
+    /// The last few round trips.
+    rtts: VecDeque<Duration>,
+    /// Another address at which the device was seen, and when the ways were compared.
+    other_address: Option<SocketAddr>,
+    compared: Instant,
+}
+
+impl Session {
+    /// The shortest one of late: a sleeping Wi-Fi makes single ones much longer.
+    pub(crate) fn rtt(&self) -> Duration {
+        self.rtts.iter().min().copied().unwrap_or_else(|| self.connection.rtt())
+    }
 }
 
 /// The task that keeps one device connected.
@@ -630,6 +674,45 @@ pub(crate) struct Established {
     features: Vec<String>,
     /// When the app at the other end started.
     started: u64,
+    attempt: Attempt,
+    /// Held until the session is registered.
+    gate: Option<OwnedMutexGuard<()>>,
+}
+
+/// See `Hello.attempt`.
+#[derive(Clone, Copy)]
+struct Attempt {
+    number: u64,
+    is_own: bool,
+}
+
+impl Attempt {
+    /// Both sides decide in the same way, whatever becomes ready first on each.
+    fn is_older_than(self, other: Self) -> bool {
+        self.is_own == other.is_own && self.number != 0 && self.number < other.number
+    }
+}
+
+enum Notice {
+    Event(Box<NodeEvent>),
+    /// Answered when all earlier events were delivered.
+    Flush(mpsc::Sender<()>),
+}
+
+/// One thread for all events: the app gets them in order, and may call the node
+/// or take its time without holding anything up.
+fn deliver_events(listener: Arc<dyn NodeListener>) -> std::io::Result<(mpsc::Sender<Notice>, ThreadId)> {
+    let (events, waiting) = mpsc::channel();
+    // Ends with the node.
+    let thread = std::thread::Builder::new().name("ecolink-events".into()).spawn(move || {
+        for notice in waiting {
+            match notice {
+                Notice::Event(event) => listener.on_event(*event),
+                Notice::Flush(done) => drop(done.send(())),
+            }
+        }
+    })?;
+    Ok((events, thread.thread().id()))
 }
 
 /// Ends the session also when its task is replaced. A session that stayed
@@ -644,10 +727,7 @@ struct Registered<'a> {
 impl Drop for Registered<'_> {
     fn drop(&mut self) {
         self.connection.close(CLOSE_PROTOCOL, b"");
-        if self.inner.unregister(self.id, self.connection) {
-            let (device_id, reason) = (self.id.to_owned(), self.reason);
-            self.inner.emit(NodeEvent::SessionDown { device_id, reason });
-        }
+        self.inner.unregister(self.id, self.connection, self.reason);
     }
 }
 
@@ -661,7 +741,7 @@ enum Registration {
     Paused,
 }
 
-enum DialError {
+pub(crate) enum DialError {
     /// The user of the other device has disconnected this one.
     Paused,
     NotPaired,
@@ -674,7 +754,7 @@ impl Inner {
     }
 
     /// For what is too much for Bluetooth.
-    fn network_connection(&self, id: &str) -> Result<Connection, CoreError> {
+    pub(crate) fn network_connection(&self, id: &str) -> Result<Connection, CoreError> {
         self.connection(id).and_then(|c| {
             if is_radio(c.remote_address().ip()) { Err(CoreError::NotConnected) } else { Ok(c) }
         })
@@ -682,6 +762,23 @@ impl Inner {
 
     pub(crate) fn has_network_session(&self, id: &str) -> bool {
         self.network_connection(id).is_ok()
+    }
+
+    /// Whether this device helps others to reach each other.
+    pub(crate) fn passes_on(&self) -> bool {
+        self.device.kind != DeviceKind::Pc || self.introduces.load(Ordering::Relaxed)
+    }
+
+    /// Without Bluetooth and without another device in between.
+    pub(crate) fn direct_connection(&self, id: &str) -> Option<Connection> {
+        self.connection(id).ok().filter(|c| !is_virtual(c.remote_address().ip()))
+    }
+
+    /// Looks for a missing device now instead of after the current pause.
+    pub(crate) fn try_again(&self, id: &str) {
+        if let Some(link) = lock(&self.links).get(id) {
+            link.found.notify_one();
+        }
     }
 
     pub(crate) fn has_session_at(&self, address: SocketAddr) -> bool {
@@ -713,7 +810,7 @@ impl Inner {
     fn close_lost_sessions(&self, all: bool, own: Option<&[IpAddr]>) {
         for session in lock(&self.sessions).values() {
             let connection = &session.connection;
-            if is_radio(connection.remote_address().ip()) {
+            if is_virtual(connection.remote_address().ip()) {
                 continue;
             }
             if all || own.is_some_and(|own| is_lost(connection.local_ip(), own)) {
@@ -749,6 +846,28 @@ impl Inner {
         session.outbox.send(body).map_err(|_| CoreError::NotConnected)
     }
 
+    /// Whether `connection` ended because there is a newer session with the device.
+    pub(crate) fn was_replaced(&self, id: &str, connection: &Connection) -> bool {
+        match connection.close_reason() {
+            // By this side: the newer one was registered before.
+            Some(ConnectionError::LocallyClosed) => {
+                self.connection(id).is_ok_and(|c| c.stable_id() != connection.stable_id())
+            }
+            _ => closed_with(connection, CLOSE_REPLACED),
+        }
+    }
+
+    /// The session that replaced `old`, which was closed because of it.
+    pub(crate) async fn next_connection(&self, id: &str, old: &Connection) -> Option<Connection> {
+        let mut change = self.session_change.subscribe();
+        loop {
+            if let Some(new) = self.network_connection(id).ok().filter(|c| c.stable_id() != old.stable_id()) {
+                return Some(new);
+            }
+            change.changed().await.ok()?;
+        }
+    }
+
     /// Waits until a device is connected, if necessary over the network. `None` if
     /// it is no longer paired.
     pub(crate) async fn wait_for_session(&self, id: &str, network: bool) -> Option<Connection> {
@@ -765,11 +884,22 @@ impl Inner {
         }
     }
 
+    /// Never waits, so it may be called under a lock. That keeps events in the order
+    /// of what happened.
     pub(crate) fn emit(&self, event: NodeEvent) {
-        self.listener.on_event(event);
+        let _ = self.events.send(Notice::Event(Box::new(event)));
     }
 
-    fn hello(&self) -> proto::Hello {
+    /// Of one device only one greeting runs at a time.
+    fn gate(&self, id: &str) -> Arc<AsyncMutex<()>> {
+        lock(&self.gates).entry(id.to_owned()).or_default().clone()
+    }
+
+    fn next_attempt(&self) -> Attempt {
+        Attempt { number: self.attempts.fetch_add(1, Ordering::Relaxed), is_own: true }
+    }
+
+    fn hello(&self, attempt: u64) -> proto::Hello {
         proto::Hello {
             protocol_version: PROTOCOL_VERSION,
             device_name: clean_text(&self.device.name),
@@ -780,6 +910,7 @@ impl Inner {
             wake_macs: self.wake_macs.clone(),
             features: self.features.clone(),
             started: self.started,
+            attempt,
         }
     }
 
@@ -810,7 +941,7 @@ impl Inner {
                 if let Ok(Some(session)) = greeted {
                     inner.run_session(session).await;
                 }
-                inner.end_radio(address).await;
+                inner.end_virtual(address).await;
             });
         }
     }
@@ -820,8 +951,15 @@ impl Inner {
         let key = tls::peer_key(&connection)?;
         let id = device_id(&key);
         let (mut send, mut receive) = connection.accept_bi().await.ok()?;
-        let (features, started);
-        match wire::receive(&mut receive).await.ok()? {
+        let (features, started, number);
+        let mut first = wire::receive(&mut receive).await.ok()?;
+        for _ in 0..PROBES {
+            if let Some(Body::Probe(_)) = first {
+                wire::send(&mut send, Body::Probe(proto::Probe {})).await.ok()?;
+                first = wire::receive(&mut receive).await.ok()?;
+            }
+        }
+        match first {
             Some(Body::Hello(hello)) => {
                 if !self.update_peer(&id, &hello, connection.remote_address().ip()) {
                     connection.close(CLOSE_NOT_PAIRED, b"");
@@ -831,16 +969,16 @@ impl Inner {
                     connection.close(CLOSE_PAUSED, b"");
                     return None;
                 }
-                (features, started) = (hello.features, hello.started);
-                wire::send(&mut send, Body::Hello(self.hello())).await.ok()?;
+                (features, started, number) = (hello.features, hello.started, hello.attempt);
+                wire::send(&mut send, Body::Hello(self.hello(0))).await.ok()?;
             }
             Some(Body::PairRequest(request)) => {
-                started = request.hello.as_ref().map_or(0, |h| h.started);
+                (started, number) = request.hello.as_ref().map_or((0, 0), |h| (h.started, h.attempt));
                 features = request.hello.as_ref().map(|h| h.features.clone()).unwrap_or_default();
                 match self.accept_pairing(&connection, key, request) {
                     Ok(_) => {
                         let accepted = proto::PairAccepted {
-                            hello: Some(self.hello()),
+                            hello: Some(self.hello(0)),
                             kx_public_key: self.identity.kx_public.to_vec(),
                         };
                         let sent = respond(&mut send, pair_response::Result::Accepted(accepted)).await;
@@ -861,7 +999,8 @@ impl Inner {
                 return None;
             }
         }
-        Some(Established { device_id: id, connection, send, receive, features, started })
+        let attempt = Attempt { number, is_own: false };
+        Some(Established { device_id: id, connection, send, receive, features, started, attempt, gate: None })
     }
 
     fn accept_pairing(
@@ -963,8 +1102,9 @@ impl Inner {
             scanner_public: self.identity.sign_public,
             shower_public: offer.sign_public,
         };
+        let attempt = self.next_attempt();
         let request = proto::PairRequest {
-            hello: Some(self.hello()),
+            hello: Some(self.hello(attempt.number)),
             kx_public_key: self.identity.kx_public.to_vec(),
             proof: make_proof(&offer.secret, &binding).as_bytes().to_vec(),
         };
@@ -999,6 +1139,8 @@ impl Inner {
             receive,
             features: hello.features,
             started: hello.started,
+            attempt,
+            gate: None,
         };
         Ok((peer, session))
     }
@@ -1048,20 +1190,35 @@ impl Inner {
         let mut network_change = self.network_change.subscribe();
         let mut backoff = MIN_BACKOFF;
         loop {
-            // While on Bluetooth, the network is still tried: it is much faster.
-            while self.has_network_session(&id) || self.is_paused(&id) {
-                if session_change.changed().await.is_err() {
-                    return;
+            // Meanwhile Bluetooth or another device may help out, but the direct way is better.
+            while self.direct_connection(&id).is_some() || self.is_paused(&id) {
+                tokio::select! {
+                    changed = session_change.changed() => if changed.is_err() {
+                        return;
+                    },
+                    () = self.look_for_faster(&id, &found) => {}
                 }
             }
             let Some(peer) = lock(&self.peers).get(&id).cloned() else { return };
             if !self.is_dialer(&peer) {
                 return;
             }
-            match timeout(CONNECT_TIMEOUT + GREETING_TIMEOUT, self.dial(&peer)).await {
+            let help = async {
+                sleep(HEAD_START).await;
+                self.dial_through_others(&peer).await;
+                std::future::pending::<()>().await;
+            };
+            let dialled = tokio::select! {
+                dialled = timeout(CONNECT_TIMEOUT + GREETING_TIMEOUT, self.dial(&peer)) => dialled,
+                () = help => return,
+            };
+            match dialled {
                 Ok(Ok(session)) => {
                     let started = Instant::now();
-                    self.run_session(session).await;
+                    tokio::select! {
+                        () = self.run_session(session) => {}
+                        () = self.look_for_faster(&id, &found) => {}
+                    }
                     if started.elapsed() >= STABLE_SESSION {
                         backoff = MIN_BACKOFF;
                     }
@@ -1079,7 +1236,10 @@ impl Inner {
                     backoff = MIN_BACKOFF;
                     continue;
                 }
-                Ok(Err(_)) | Err(_) => {}
+                Ok(Err(_)) | Err(_) => self.dial_through_others(&peer).await,
+            }
+            if self.has_network_session(&id) {
+                backoff = backoff.min(MAX_DETOUR_BACKOFF);
             }
             tokio::select! {
                 () = sleep(backoff) => backoff = (backoff * 2).min(MAX_BACKOFF),
@@ -1097,15 +1257,36 @@ impl Inner {
     }
 
     async fn greet_as_dialer(&self, peer: &PeerRecord, connection: Connection) -> Result<Established, DialError> {
+        let (send, receive) = connection.open_bi().await.map_err(|_| DialError::Failed)?;
+        self.greet_on(peer, connection, send, receive).await
+    }
+
+    async fn greet_on(
+        &self,
+        peer: &PeerRecord,
+        connection: Connection,
+        mut send: SendStream,
+        mut receive: RecvStream,
+    ) -> Result<Established, DialError> {
+        // Two ways may be ready at the same time. One after the other, and only if it
+        // is still of use.
+        let gate = self.gate(&peer.device_id).lock_owned().await;
+        let address = connection.remote_address().ip();
+        if is_virtual(address) && self.direct_connection(&peer.device_id).is_some()
+            || is_radio(address) && self.has_network_session(&peer.device_id)
+        {
+            connection.close(CLOSE_SHUTDOWN, b"");
+            return Err(DialError::Failed);
+        }
+        let attempt = self.next_attempt();
         let greeting = async {
-            let (mut send, mut receive) = connection.open_bi().await.ok()?;
-            wire::send(&mut send, Body::Hello(self.hello())).await.ok()?;
+            wire::send(&mut send, Body::Hello(self.hello(attempt.number))).await.ok()?;
             match wire::receive(&mut receive).await.ok()? {
-                Some(Body::Hello(hello)) => Some((hello, send, receive)),
+                Some(Body::Hello(hello)) => Some(hello),
                 _ => None,
             }
         };
-        let Some((hello, send, receive)) = greeting.await else {
+        let Some(hello) = timeout(GATE_TIMEOUT, greeting).await.ok().flatten() else {
             let error = if closed_with(&connection, CLOSE_NOT_PAIRED) {
                 DialError::NotPaired
             } else if closed_with(&connection, CLOSE_PAUSED) {
@@ -1124,7 +1305,92 @@ impl Inner {
             receive,
             features: hello.features,
             started: hello.started,
+            attempt,
+            gate: Some(gate),
         })
+    }
+
+    /// Opens a session through a stream that is known to [`Radio`].
+    pub(crate) async fn dial_virtual(
+        &self,
+        peer: &PeerRecord,
+        address: SocketAddr,
+    ) -> Result<Established, DialError> {
+        let connecting = {
+            let key = peer.sign_key().map_err(|_| DialError::Failed)?;
+            let config = tls::client_config(&self.identity, key).map_err(|_| DialError::Failed)?;
+            let endpoint = lock(&self.radio_endpoint).clone().ok_or(DialError::Failed)?;
+            endpoint.connect_with(config, address, tls::SERVER_NAME).map_err(|_| DialError::Failed)?
+        };
+        let connection = connecting.await.map_err(|_| DialError::Failed)?;
+        self.greet_as_dialer(peer, connection).await
+    }
+
+    /// A connected device may have several networks, for example a cable and Wi-Fi.
+    fn seen_elsewhere(&self, id: &str, address: SocketAddr) {
+        let is_due = lock(&self.sessions).get_mut(id).is_some_and(|session| {
+            let is_other = session.connection.remote_address().ip() != address.ip();
+            if is_other {
+                session.other_address = Some(address);
+            }
+            is_other && session.compared.elapsed() >= COMPARE_INTERVAL
+        });
+        if is_due {
+            self.try_again(id);
+        }
+    }
+
+    /// Changes to another address of a directly connected device if it is clearly
+    /// faster. Never ends by itself, except when it has changed.
+    async fn look_for_faster(self: &Arc<Self>, id: &str, found: &Notify) {
+        loop {
+            found.notified().await;
+            let Some(peer) = lock(&self.peers).get(id).cloned().filter(|p| self.is_dialer(p)) else { continue };
+            let (address, connection) = {
+                let mut sessions = lock(&self.sessions);
+                let Some(session) = sessions.get_mut(id) else { continue };
+                if session.compared.elapsed() < COMPARE_INTERVAL {
+                    continue;
+                }
+                let Some(address) = session.other_address.take() else { continue };
+                session.compared = Instant::now();
+                (address, session.connection.clone())
+            };
+            if let Ok(Some(session)) = timeout(GREETING_TIMEOUT, self.faster(&peer, address, &connection)).await {
+                let inner = self.clone();
+                // Ends the old session as soon as the new one is ready.
+                self.tasks.spawn(async move { inner.run_session(session).await });
+                let mut change = self.session_change.subscribe();
+                while self.direct_connection(id).is_some_and(|c| c.stable_id() == connection.stable_id()) {
+                    if change.changed().await.is_err() {
+                        break;
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    /// A new session over `address` if its round trips are clearly shorter.
+    async fn faster(&self, peer: &PeerRecord, address: SocketAddr, current: &Connection) -> Option<Established> {
+        let key = peer.sign_key().ok()?;
+        let connection = self.connect_any(&[address], key).await?;
+        let (mut send, mut receive) = connection.open_bi().await.ok()?;
+        let (mut new, mut old) = (Duration::MAX, Duration::MAX);
+        for _ in 0..PROBES {
+            // In turns, so that both see the same traffic.
+            let started = Instant::now();
+            wire::send(&mut send, Body::Probe(proto::Probe {})).await.ok()?;
+            // Version 0.2.0 closes the connection instead.
+            let Ok(Some(Body::Probe(_))) = wire::receive(&mut receive).await else { return None };
+            new = new.min(started.elapsed());
+            old = old.min(round_trip(current).await?);
+        }
+        if !relay::is_faster(new, old) {
+            connection.close(CLOSE_SHUTDOWN, b"");
+            return None;
+        }
+        self.greet_on(peer, connection, send, receive).await.ok()
     }
 
     /// The device at the other end of a Bluetooth stream has said who it is.
@@ -1140,43 +1406,54 @@ impl Inner {
         if self.connection(id).is_ok() {
             return None;
         }
-        let key = peer.sign_key().ok()?;
-        let config = tls::client_config(&self.identity, key).ok()?;
-        let endpoint = lock(&self.radio_endpoint).clone()?;
         let inner = self.clone();
+        // The caller's thread is not one of the runtime.
         self.tasks.spawn(async move {
-            let dialled = async {
-                // Not before this task: the caller's thread is not one of the runtime.
-                let connecting =
-                    endpoint.connect_with(config, address, tls::SERVER_NAME).map_err(|_| DialError::Failed)?;
-                drop(endpoint);
-                let connection = connecting.await.map_err(|_| DialError::Failed)?;
-                inner.greet_as_dialer(&peer, connection).await
-            };
-            match timeout(CONNECT_TIMEOUT + GREETING_TIMEOUT, dialled).await {
+            match timeout(CONNECT_TIMEOUT + GREETING_TIMEOUT, inner.dial_virtual(&peer, address)).await {
                 Ok(Ok(session)) => inner.run_session(session).await,
                 Ok(Err(DialError::NotPaired)) if !inner.is_just_introduced(&peer.device_id) => {
                     inner.forget(&peer.device_id);
                 }
                 Ok(Err(_)) | Err(_) => {}
             }
-            inner.end_radio(address).await;
+            inner.end_virtual(address).await;
         });
         Some(())
     }
 
-    async fn run_session(self: &Arc<Self>, session: Established) {
-        let Established { device_id: id, connection, mut send, mut receive, mut features, started } = session;
-        let on_radio = is_radio(connection.remote_address().ip());
+    pub(crate) async fn run_session(self: &Arc<Self>, session: Established) {
+        let Established { device_id: id, connection, mut send, mut receive, mut features, started, attempt, gate } = session;
+        let remote = connection.remote_address();
+        let on_radio = is_radio(remote.ip());
         let (outbox, mut outgoing) = queue::unbounded_channel();
-        match self.register(&id, &connection, outbox, started) {
+        if on_radio {
+            without_live(&mut features);
+        }
+        let up = NodeEvent::SessionUp {
+            device_id: id.clone(),
+            address: match self.radio.hub(remote) {
+                Some(hub) => [relay::ADDRESS, &hub].concat(),
+                None if on_radio => radio::ADDRESS.into(),
+                None => remote.to_string(),
+            },
+            features,
+        };
+        let session = Session {
+            connection: connection.clone(),
+            outbox,
+            heard: Instant::now(),
+            started,
+            attempt,
+            reaches: vec![],
+            rtts: VecDeque::new(),
+            other_address: None,
+            compared: Instant::now(),
+        };
+        match self.register(&id, session, up) {
             Registration::Done => {}
             Registration::NotPaired => return connection.close(CLOSE_NOT_PAIRED, b""),
             Registration::Paused => return connection.close(CLOSE_PAUSED, b""),
             Registration::NotNeeded => return connection.close(CLOSE_SHUTDOWN, b""),
-        }
-        if on_radio {
-            without_live(&mut features);
         }
         let mut registered = Registered {
             inner: self,
@@ -1184,11 +1461,7 @@ impl Inner {
             connection: &connection,
             reason: DisconnectReason::Lost,
         };
-        self.emit(NodeEvent::SessionUp {
-            device_id: id.clone(),
-            address: if on_radio { radio::ADDRESS.into() } else { connection.remote_address().to_string() },
-            features,
-        });
+        drop(gate);
         self.tasks.spawn(self.clone().accept_streams(id.clone(), connection.clone()));
         self.share_wake_secret(&id);
         self.introduce(&id);
@@ -1215,6 +1488,7 @@ impl Inner {
                     }
                     Some(Body::Introduction(other)) => self.meet(&id, other),
                     Some(Body::PeerAddress(seen)) => self.seen_at(&id, &seen),
+                    Some(Body::Reaches(list)) => self.keep_reaches(&id, &connection, list.devices),
                     Some(Body::Introduced(done)) => self.introduced(&id, done.device_id),
                     Some(Body::WakeSecret(shared)) => self.keep_wake_secret(&id, shared.secret),
                     Some(Body::WakeUp(_)) => self.emit(NodeEvent::WakeUp { device_id: id.clone() }),
@@ -1229,6 +1503,10 @@ impl Inner {
         status.mark_changed();
         let mut wake_change = self.wake_change.subscribe();
         wake_change.mark_changed();
+        let mut session_change = self.session_change.subscribe();
+        session_change.mark_changed();
+        let mut reaches = vec![];
+        self.tasks.spawn(self.clone().accept_datagrams(connection.clone()));
         loop {
             tokio::select! {
                 () = &mut ended => break,
@@ -1250,7 +1528,20 @@ impl Inner {
                         break;
                     }
                 }
+                // Bluetooth is too slow to serve further devices.
+                Ok(()) = session_change.changed(), if !on_radio => {
+                    let now = self.reaches(&id);
+                    if relay::has_changed(&reaches, &now) {
+                        reaches.clone_from(&now);
+                        let message = Body::Reaches(proto::Reaches { devices: now });
+                        if wire::send(&mut send, message).await.is_err() {
+                            break;
+                        }
+                    }
+                }
                 _ = latency.tick() => {
+                    // Their latency may have changed.
+                    session_change.mark_changed();
                     // Nothing is reported about a silent device, so that apps can tell long
                     // before the connection counts as lost.
                     let received = connection.stats().udp_rx.datagrams;
@@ -1260,6 +1551,10 @@ impl Inner {
                             && session.connection.stable_id() == connection.stable_id()
                         {
                             session.heard = Instant::now();
+                            if session.rtts.len() == PROBES {
+                                session.rtts.pop_front();
+                            }
+                            session.rtts.push_back(connection.rtt());
                         }
                         self.emit(NodeEvent::Latency {
                             device_id: id.clone(),
@@ -1282,7 +1577,7 @@ impl Inner {
     /// Serves the streams another device opens for files, folders and live media.
     async fn accept_streams(self: Arc<Self>, id: String, connection: Connection) {
         while let Ok((send, mut receive)) = connection.accept_bi().await {
-            let (inner, id) = (self.clone(), id.clone());
+            let (inner, id, connection) = (self.clone(), id.clone(), connection.clone());
             self.tasks.spawn(async move {
                 let header = wire::receive_frame::<proto::StreamHeader>(&mut receive, wire::MAX_LARGE_FRAME);
                 let Ok(header) = header.await else { return };
@@ -1294,13 +1589,14 @@ impl Inner {
                         browse::answer(inner, id, request, send, receive).await;
                     }
                     Some(Content::Media(header)) => {
-                        media::receive_media(inner, id, header, send, receive).await;
+                        media::receive_media(inner, id, connection, header, send, receive).await;
                     }
                     Some(Content::Message(message)) => {
                         if let Some(message) = message.feature_message {
                             inner.emit(NodeEvent::Message { device_id: id, message });
                         }
                     }
+                    Some(Content::Relay(relay)) => inner.relay(id, connection, relay, send, receive).await,
                     None => {}
                 }
             });
@@ -1323,8 +1619,9 @@ impl Inner {
         let updated = {
             let mut peers = lock(&self.peers);
             let Some(peer) = peers.get_mut(id) else { return };
-            if self.has_network_session(id) {
+            if self.direct_connection(id).is_some() {
                 self.close_if_moved(id, address);
+                self.seen_elsewhere(id, address);
                 return;
             }
             add_endpoint(peer, address).then(|| peer.clone())
@@ -1332,37 +1629,35 @@ impl Inner {
         if let Some(peer) = updated {
             self.emit(NodeEvent::PeerUpdated { peer });
         }
-        if let Some(link) = lock(&self.links).get(id) {
-            link.found.notify_one();
-        }
+        self.try_again(id);
     }
 
-    /// Makes this the only session of a device. Fails if it was just unpaired.
-    fn register(
-        &self,
-        id: &str,
-        connection: &Connection,
-        outbox: queue::UnboundedSender<Body>,
-        started: u64,
-    ) -> Registration {
+    /// Makes this the only session of a device, and tells the app with `up`. Fails if
+    /// the device was just unpaired.
+    fn register(&self, id: &str, session: Session, up: NodeEvent) -> Registration {
         let old = {
             let peers = lock(&self.peers);
             let Some(peer) = peers.get(id) else { return Registration::NotPaired };
-            // Only the side that connects decides: the other one may not have
-            // noticed yet that its session over the network is dead.
-            if is_radio(connection.remote_address().ip())
-                && self.is_dialer(peer)
-                && self.has_network_session(id)
-            {
-                return Registration::NotNeeded;
-            }
-            let session = Session { connection: connection.clone(), outbox, heard: Instant::now(), started };
+            let address = session.connection.remote_address().ip();
             let mut sessions = lock(&self.sessions);
             // Under this lock, so that `set_paused` cannot miss the new session.
             if self.is_paused(id) {
                 return Registration::Paused;
             }
-            sessions.insert(id.to_owned(), session)
+            if let Some(current) = sessions.get(id) {
+                let used = current.connection.remote_address().ip();
+                // Only the side that connects judges the way: the other one may not
+                // have noticed yet that its session over the network is dead.
+                let has_better = self.is_dialer(peer)
+                    && (is_virtual(address) && !is_virtual(used) || is_radio(address) && !is_radio(used));
+                let is_late = current.started == session.started && session.attempt.is_older_than(current.attempt);
+                if has_better || is_late {
+                    return Registration::NotNeeded;
+                }
+            }
+            let old = sessions.insert(id.to_owned(), session);
+            self.emit(up);
+            old
         };
         if let Some(old) = old {
             old.connection.close(CLOSE_REPLACED, b"");
@@ -1371,19 +1666,21 @@ impl Inner {
         Registration::Done
     }
 
-    /// Returns false when a newer session has already taken over.
-    fn unregister(&self, id: &str, connection: &Connection) -> bool {
-        let current = {
+    /// Does nothing when a newer session has already taken over.
+    fn unregister(&self, id: &str, connection: &Connection, reason: DisconnectReason) {
+        let old = {
             let mut sessions = lock(&self.sessions);
-            let current =
+            let is_current =
                 sessions.get(id).is_some_and(|s| s.connection.stable_id() == connection.stable_id());
-            if current {
-                sessions.remove(id);
+            if is_current {
+                self.emit(NodeEvent::SessionDown { device_id: id.to_owned(), reason });
+                sessions.remove(id)
+            } else {
+                None
             }
-            current
         };
+        drop(old);
         self.session_change.send_replace(());
-        current
     }
 
     /// False if this would be a second PC.
@@ -1458,7 +1755,7 @@ impl Inner {
         self.emit(NodeEvent::PeerUpdated { peer: updated });
     }
 
-    fn is_paused(&self, id: &str) -> bool {
+    pub(crate) fn is_paused(&self, id: &str) -> bool {
         lock(&self.paused).contains(id)
     }
 
@@ -1498,7 +1795,7 @@ impl Inner {
         changed
     }
 
-    fn forget(&self, id: &str) {
+    pub(crate) fn forget(&self, id: &str) {
         lock(&self.paused).remove(id);
         let removed = lock(&self.peers).remove(id).is_some();
         let session = lock(&self.sessions).remove(id);
@@ -1561,6 +1858,15 @@ fn new_peer(key: [u8; 32], hello: &proto::Hello, kx_public_key: Vec<u8>, address
     peer
 }
 
+/// Every version ends a stream without content at once.
+async fn round_trip(connection: &Connection) -> Option<Duration> {
+    let started = Instant::now();
+    let (mut send, mut receive) = connection.open_bi().await.ok()?;
+    wire::send_frame(&mut send, &proto::StreamHeader { content: None }).await.ok()?;
+    let _ = receive.read_to_end(1).await;
+    connection.close_reason().is_none().then(|| started.elapsed())
+}
+
 /// `local` is the own address a connection uses, as far as the system tells it.
 fn is_lost(local: Option<IpAddr>, own: &[IpAddr]) -> bool {
     local.is_some_and(|ip| !ip.is_unspecified() && !own.contains(&ip.to_canonical()))
@@ -1582,7 +1888,7 @@ fn describe(peer: &mut PeerRecord, hello: &proto::Hello, address: IpAddr) {
     peer.model = clean_text(&hello.model);
     peer.wake_macs = wake::clean_macs(&hello.wake_macs);
     let port = u16::try_from(hello.listen_port).ok().filter(|p| *p != 0);
-    if let Some(port) = port.filter(|_| !is_radio(address)) {
+    if let Some(port) = port.filter(|_| !is_virtual(address)) {
         add_endpoint(peer, SocketAddr::new(address, port));
     }
 }
@@ -1623,6 +1929,15 @@ mod tests {
         // Version 0.2.0 does not tell.
         assert!(!has_restarted(0, 2_000));
         assert!(!has_restarted(2_000, 0));
+    }
+
+    #[test]
+    fn both_sides_keep_the_same_of_two_sessions() {
+        let (first, second) = (Attempt { number: 1, is_own: true }, Attempt { number: 2, is_own: true });
+        assert!(first.is_older_than(second) && !second.is_older_than(first));
+        // Sessions opened from different sides, or by 0.2.0, have no common order.
+        assert!(!first.is_older_than(Attempt { number: 2, is_own: false }));
+        assert!(!Attempt { number: 0, is_own: false }.is_older_than(Attempt { number: 2, is_own: false }));
     }
 
     #[test]

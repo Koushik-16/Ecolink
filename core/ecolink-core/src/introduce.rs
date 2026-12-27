@@ -111,7 +111,12 @@ impl Inner {
             return;
         }
         let is_known = lock(&self.peers).contains_key(&id);
-        if !is_known {
+        if is_known {
+            // The first one is where the PC has just seen it.
+            if let Some(address) = peer.endpoints.first().and_then(|e| e.parse().ok()) {
+                self.peer_found(&id, address);
+            }
+        } else {
             lock(&self.introductions).insert(id.clone(), Instant::now());
             if !self.save_paired(&peer) {
                 return;

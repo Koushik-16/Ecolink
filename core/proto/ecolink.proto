@@ -41,6 +41,9 @@ message Hello {
   repeated string features = 8;
   // When this app started, in milliseconds since 1970. See Beacon.
   uint64 started = 9;
+  // Only from the side that opens the session: counts its tries. If two are ready at
+  // the same time, both sides keep the one with the higher number.
+  uint64 attempt = 10;
 }
 
 // Sent instead of Hello by a device that has just scanned a QR code.
@@ -84,6 +87,8 @@ message Envelope {
     Introduced introduced = 9;
     WakeSecret wake_secret = 10;
     PeerAddress peer_address = 11;
+    Reaches reaches = 12;
+    Probe probe = 13;
   }
 }
 
@@ -104,6 +109,20 @@ message PeerAddress {
   string device_id = 1;
   string endpoint = 2;
 }
+
+// The other devices that the sender is directly connected with. The receiver can
+// open a stream with `Relay` to them. Sent whenever the list changes.
+message Reaches {
+  repeated Reach devices = 1;
+}
+
+message Reach {
+  string device_id = 1;
+  uint32 rtt_ms = 2;
+}
+
+// Before Hello, to measure another way to a connected device. Answered by the same.
+message Probe {}
 
 // The answer. Afterwards the PC never introduces these two again, so that they
 // stay apart when the user unpairs them.
@@ -539,7 +558,21 @@ message StreamHeader {
     BrowseRequest browse = 2;
     MediaHeader media = 3;
     AppMessage message = 4;  // too large for the control stream
+    Relay relay = 5;
   }
+}
+
+// A QUIC session between two devices that do not reach each other, through a third
+// one. The device in between cannot read its packets. They are datagrams on the
+// connection of the stream, after the number of the stream (four bytes, big endian).
+// Small packets that do not fit follow this frame on the stream, each one after its
+// length (two bytes, big endian). The end of the stream ends the way.
+message Relay {
+  oneof end {
+    string to = 1;    // for the device in between: whom to pass this on to
+    string from = 2;  // for the other end: who is calling
+  }
+  // Neither: the answer, ready for packets.
 }
 
 // The receiver answers with FileAnswer. The sender then writes the file from
@@ -620,7 +653,13 @@ message FileEntry {
 // microseconds (8 bytes), data; the length counts everything after itself. The
 // receiver sends one byte back per frame, which shows the sender how far behind
 // the receiver is.
+// If a faster way to the device appears, the sender opens the stream again there
+// with the same `stream_key`, and the receiver goes on with it.
 message MediaHeader {
   StreamKind kind = 1;
   StreamInfo info = 2;
+  // Chosen by the sender for each stream.
+  uint64 stream_key = 3;
+  // The stream began on an earlier session.
+  bool continued = 4;
 }

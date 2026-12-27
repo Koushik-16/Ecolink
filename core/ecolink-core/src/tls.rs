@@ -88,6 +88,9 @@ fn transport() -> Arc<TransportConfig> {
     transport.receive_window((32u32 * 1024 * 1024).into());
     transport.send_window(16 * 1024 * 1024);
     transport.max_concurrent_bidi_streams(256u32.into());
+    // Packets of other devices, see `relay`. When it is full, the oldest ones are
+    // dropped. A larger one would only add delay.
+    transport.datagram_send_buffer_size(256 * 1024);
     Arc::new(transport)
 }
 

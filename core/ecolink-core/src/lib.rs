@@ -13,6 +13,7 @@ mod net;
 mod node;
 mod pairing;
 mod radio;
+mod relay;
 #[cfg(feature = "store")]
 mod store;
 mod tls;

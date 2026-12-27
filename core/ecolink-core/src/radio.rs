@@ -14,15 +14,17 @@ use std::io::{self, IoSliceMut};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, UdpPoller};
+use tokio::sync::oneshot;
 
 use crate::node::{Inner, lock};
+use crate::relay::Exit;
 
 const GREETING: &[u8] = b"ecolink-radio/1 ";
 const MAX_PACKET: usize = 1500;
@@ -31,7 +33,7 @@ const MAX_PACKET: usize = 1500;
 const MAX_WAITING: usize = 32;
 const MAX_WRITE: usize = 8 * 1024;
 /// A link without a session after this time is of no use.
-const SESSION_DEADLINE: Duration = Duration::from_secs(15);
+pub(crate) const SESSION_DEADLINE: Duration = Duration::from_secs(15);
 /// Lets the last packets leave, which say why a session has ended.
 const LINGER: Duration = Duration::from_millis(500);
 
@@ -60,7 +62,7 @@ pub struct RadioLink {
 }
 
 #[derive(Default)]
-struct Unpacker {
+pub(crate) struct Unpacker {
     greeted: bool,
     buffer: Vec<u8>,
 }
@@ -68,7 +70,7 @@ struct Unpacker {
 impl Unpacker {
     /// Adds received bytes and returns the complete packets. `None` if this is
     /// not an EcoLink stream.
-    fn add(&mut self, data: &[u8]) -> Option<Vec<Vec<u8>>> {
+    pub(crate) fn add(&mut self, data: &[u8]) -> Option<Vec<Vec<u8>>> {
         self.buffer.extend_from_slice(data);
         let mut packets = Vec::new();
         let mut start = 0;
@@ -92,14 +94,14 @@ impl RadioLink {
     pub fn received(&self, data: Vec<u8>) {
         let Some(inner) = self.inner.upgrade() else { return };
         if self.accept(&inner, &data).is_none() {
-            inner.close_radio(self.address);
+            inner.close_virtual(self.address);
         }
     }
 
     /// The stream was closed.
     pub fn closed(&self) {
         if let Some(inner) = self.inner.upgrade() {
-            inner.close_radio(self.address);
+            inner.close_virtual(self.address);
         }
     }
 }
@@ -123,9 +125,18 @@ impl RadioLink {
 /// Looks like a UDP socket to QUIC. Every open stream has its own made-up address.
 #[derive(Default)]
 pub(crate) struct Radio {
-    links: Mutex<HashMap<SocketAddr, SyncSender<Vec<u8>>>>,
+    links: Mutex<HashMap<SocketAddr, Outlet>>,
     arrived: Mutex<Arrived>,
     count: AtomicU32,
+}
+
+struct Outlet {
+    /// Dropping it ends the writer.
+    send: Exit,
+    /// The device in between and how many there are, see `relay`.
+    hub: Option<(String, u8)>,
+    /// Tells the relay that it is no longer used.
+    _used: Option<oneshot::Sender<()>>,
 }
 
 #[derive(Default)]
@@ -134,9 +145,18 @@ struct Arrived {
     waker: Option<Waker>,
 }
 
-/// 240.0.0.0/8 is reserved, so no real network uses it.
+// Both are reserved, so no real network uses them.
+const RADIO_NETWORK: u8 = 240;
+const RELAY_NETWORK: u8 = 241;
+
+/// The session runs over Bluetooth.
 pub(crate) fn is_radio(address: IpAddr) -> bool {
-    matches!(address, IpAddr::V4(ip) if ip.octets()[0] == 240)
+    matches!(address, IpAddr::V4(ip) if ip.octets()[0] == RADIO_NETWORK)
+}
+
+/// The session runs over Bluetooth or through another device.
+pub(crate) fn is_virtual(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(ip) if [RADIO_NETWORK, RELAY_NETWORK].contains(&ip.octets()[0]))
 }
 
 /// What a device can do for others over Bluetooth.
@@ -144,28 +164,55 @@ pub(crate) fn without_live(features: &mut Vec<String>) {
     features.retain(|f| !TOO_SLOW_FOR.contains(&f.as_str()));
 }
 
-fn pack(packet: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn pack(packet: &[u8]) -> Option<Vec<u8>> {
     let length = u16::try_from(packet.len()).ok().filter(|l| usize::from(*l) <= MAX_PACKET)?;
     Some([&length.to_be_bytes(), packet].concat())
 }
 
 impl Radio {
     fn add(&self) -> (SocketAddr, Receiver<Vec<u8>>) {
-        let [_, b, c, d] = self.count.fetch_add(1, Ordering::Relaxed).to_be_bytes();
-        let address = SocketAddr::from((Ipv4Addr::new(240, b, c, d), 1));
         let (sender, waiting) = sync_channel(MAX_WAITING);
-        lock(&self.links).insert(address, sender);
-        (address, waiting)
+        let send: Exit = Arc::new(move |packet| {
+            if let Some(packet) = pack(packet) {
+                let _ = sender.try_send(packet);
+            }
+        });
+        (self.insert(RADIO_NETWORK, Outlet { send, hub: None, _used: None }), waiting)
+    }
+
+    /// A way through the device `hub`. The second result ends when it is removed.
+    pub(crate) fn add_relay(&self, hub: String, hops: u8, send: Exit) -> (SocketAddr, oneshot::Receiver<()>) {
+        let (used, given_up) = oneshot::channel();
+        let outlet = Outlet { send, hub: Some((hub, hops)), _used: Some(used) };
+        (self.insert(RELAY_NETWORK, outlet), given_up)
+    }
+
+    fn insert(&self, network: u8, outlet: Outlet) -> SocketAddr {
+        let [_, b, c, d] = self.count.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+        let address = SocketAddr::from((Ipv4Addr::new(network, b, c, d), 1));
+        lock(&self.links).insert(address, outlet);
+        address
+    }
+
+    /// The device between this one and `address`.
+    pub(crate) fn hub(&self, address: SocketAddr) -> Option<String> {
+        Some(lock(&self.links).get(&address)?.hub.as_ref()?.0.clone())
+    }
+
+    /// How many devices are in between.
+    pub(crate) fn hops(&self, address: SocketAddr) -> u8 {
+        lock(&self.links).get(&address).and_then(|l| l.hub.as_ref()).map_or(0, |(_, hops)| *hops)
     }
 
     fn send(&self, address: SocketAddr, packet: &[u8]) {
-        let Some(packet) = pack(packet) else { return };
-        if let Some(link) = lock(&self.links).get(&address) {
-            let _ = link.try_send(packet);
+        // Not called under the lock: a relay may lead through another one.
+        let send = lock(&self.links).get(&address).map(|l| l.send.clone());
+        if let Some(send) = send {
+            send(packet);
         }
     }
 
-    fn deliver(&self, address: SocketAddr, packet: Vec<u8>) {
+    pub(crate) fn deliver(&self, address: SocketAddr, packet: Vec<u8>) {
         let waker = {
             let mut arrived = lock(&self.arrived);
             arrived.packets.push_back((address, packet));
@@ -177,12 +224,16 @@ impl Radio {
     }
 
     /// The writer sends what is still waiting and then closes the stream.
-    fn remove(&self, address: SocketAddr) {
-        lock(&self.links).remove(&address);
+    pub(crate) fn remove(&self, address: SocketAddr) {
+        // Dropped after the lock is released: it may be the last handle of a connection,
+        // which has locks of its own.
+        let link = lock(&self.links).remove(&address);
+        drop(link);
     }
 
     pub(crate) fn remove_all(&self) {
-        lock(&self.links).clear();
+        let links = std::mem::take(&mut *lock(&self.links));
+        drop(links);
     }
 }
 
@@ -227,6 +278,11 @@ impl AsyncUdpSocket for Radio {
         Poll::Ready(Ok(count))
     }
 
+    /// Lets QUIC find the largest packets that fit.
+    fn may_fragment(&self) -> bool {
+        false
+    }
+
     fn local_addr(&self) -> io::Result<SocketAddr> {
         Ok(SocketAddr::from((Ipv4Addr::new(240, 0, 0, 0), 1)))
     }
@@ -266,7 +322,7 @@ impl Inner {
             write_all(&*channel, &waiting);
             channel.disconnect();
             if let Some(inner) = inner.upgrade() {
-                inner.close_radio(address);
+                inner.close_virtual(address);
             }
         });
         if let Err(error) = writer {
@@ -284,14 +340,14 @@ impl Inner {
     }
 
     /// The stream is gone, and with it the session that used it.
-    fn close_radio(&self, address: SocketAddr) {
+    pub(crate) fn close_virtual(&self, address: SocketAddr) {
         self.radio.remove(address);
         self.close_session_at(address);
     }
 
     /// Call when a session has ended. Does nothing for one over the network.
-    pub(crate) async fn end_radio(&self, address: SocketAddr) {
-        if is_radio(address.ip()) {
+    pub(crate) async fn end_virtual(&self, address: SocketAddr) {
+        if is_virtual(address.ip()) {
             tokio::time::sleep(LINGER).await;
             self.radio.remove(address);
         }
