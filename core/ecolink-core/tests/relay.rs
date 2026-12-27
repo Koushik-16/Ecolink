@@ -295,7 +295,7 @@ fn a_device_with_bluetooth_connects_two_networks() {
     let _air = air::connect(&bridge.node, &pc.node);
     bridge.wait_way(pc, |way| way == "bluetooth");
     let through = |hub: &Device| format!("relay:{}", hub.id());
-    phone.wait_way(pc, |way| way == through(bridge));
+    phone.wait_way(pc, |way| way == format!("bluetooth:{}", bridge.id()));
     // Both know that it is too slow for live streams.
     assert!(!phone.offers_live(pc) && !pc.offers_live(phone));
     assert!(phone.reaches(pc, "there") && pc.reaches(phone, "back"));

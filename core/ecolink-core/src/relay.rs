@@ -29,6 +29,8 @@ use crate::{DeviceKind, PeerRecord, tls, wire};
 
 /// Shown instead of a network address, followed by the id of the device in between.
 pub(crate) const ADDRESS: &str = "relay:";
+/// The same if a step of the way is Bluetooth.
+pub(crate) const SLOW_ADDRESS: &str = "bluetooth:";
 /// For one step of a try through another device.
 const STEP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Devices in between, one after the other. More would only add delay.

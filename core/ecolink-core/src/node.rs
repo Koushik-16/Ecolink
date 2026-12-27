@@ -116,6 +116,8 @@ pub enum NodeEvent {
     PeerRemoved { device_id: String },
     /// The shown code was closed after too many wrong attempts.
     CodeClosed,
+    /// The address is "bluetooth" without a network, "relay:<id>" through another device,
+    /// and "bluetooth:<id>" if that way includes Bluetooth. Comes again for a new way.
     SessionUp { device_id: String, address: String, features: Vec<String> },
     SessionDown { device_id: String, reason: DisconnectReason },
     Latency { device_id: String, rtt_ms: u32 },
@@ -1510,6 +1512,7 @@ impl Inner {
         let up = NodeEvent::SessionUp {
             device_id: id.clone(),
             address: match self.radio.hub(remote) {
+                Some(hub) if on_radio => [relay::SLOW_ADDRESS, &hub].concat(),
                 Some(hub) => [relay::ADDRESS, &hub].concat(),
                 None if on_radio => radio::ADDRESS.into(),
                 None => remote.to_string(),
