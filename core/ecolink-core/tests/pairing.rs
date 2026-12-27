@@ -455,6 +455,28 @@ fn a_paused_device_stays_away_until_it_is_wanted_again() {
     }
 }
 
+#[test]
+fn a_device_that_is_paused_right_after_the_start_does_not_show_up() {
+    let pc_keys = generate_identity();
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, 0, vec![]);
+    let phone = Device::new("Pocket", DeviceKind::Phone);
+    let pc_record = phone.node.pair(pc.code()).unwrap();
+    let phone_record = pc.wait_secret();
+    phone.wait_up();
+    drop(pc);
+    phone.wait("SessionDown", |e| matches!(e, NodeEvent::SessionDown { .. }).then_some(()));
+
+    let pc = Device::start("Desk", DeviceKind::Pc, &pc_keys, port_of(&pc_record), vec![phone_record]);
+    pc.node.set_paused(phone.node.device_id(), true);
+    // Longer than the PC waits before it calls by itself.
+    std::thread::sleep(Duration::from_secs(7));
+    let changes: Vec<_> = phone.events.try_iter().collect();
+    assert!(!changes.iter().any(|e| matches!(e, NodeEvent::SessionUp { .. })), "{changes:?}");
+
+    pc.node.set_paused(phone.node.device_id(), false);
+    phone.wait_up();
+}
+
 /// Follows a node's saved device list, as the apps do.
 fn save(peers: &mut Vec<PeerRecord>, event: NodeEvent) {
     if let NodeEvent::Paired { peer } | NodeEvent::PeerUpdated { peer } = event {

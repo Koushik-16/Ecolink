@@ -38,8 +38,12 @@ pub(crate) async fn receive_frame<M: Message + Default>(
     if length > limit {
         return Err(WireError::Invalid);
     }
-    let mut payload = vec![0u8; length];
-    stream.read_exact(&mut payload).await.map_err(|_| WireError::Closed)?;
+    // Takes memory for what has arrived, not for what was announced.
+    let mut payload = Vec::with_capacity(length.min(MAX_CONTROL_FRAME));
+    while payload.len() < length {
+        let chunk = stream.read_chunk(length - payload.len(), true).await;
+        payload.extend_from_slice(&chunk.ok().flatten().ok_or(WireError::Closed)?.bytes);
+    }
     M::decode(payload.as_slice()).map_err(|_| WireError::Invalid)
 }
 

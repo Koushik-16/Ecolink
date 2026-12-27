@@ -81,8 +81,14 @@ impl PeerRecord {
 }
 
 /// Text from another device is shown in the UI: keep it short and printable.
+/// Invisible characters that change the direction of the text after them. They can make
+/// "gpj.exe" look like "exe.jpg".
+pub(crate) fn turns_text(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 pub(crate) fn clean_text(text: &str) -> String {
-    let clean: String = text.chars().filter(|c| !c.is_control()).take(MAX_TEXT_CHARS).collect();
+    let clean: String = text.chars().filter(|c| !c.is_control() && !turns_text(*c)).take(MAX_TEXT_CHARS).collect();
     clean.trim().to_owned()
 }
 
@@ -158,6 +164,7 @@ mod tests {
     #[test]
     fn remote_text_is_cleaned() {
         assert_eq!(clean_text(" a\n\u{7}b "), "ab");
+        assert_eq!(clean_text("a\u{202E}b\u{2066}c"), "abc");
         assert_eq!(clean_text(&"x".repeat(500)).len(), 64);
     }
 }

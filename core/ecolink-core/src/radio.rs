@@ -32,6 +32,8 @@ const MAX_PACKET: usize = 1500;
 /// which tells QUIC to slow down.
 const MAX_WAITING: usize = 32;
 const MAX_WRITE: usize = 8 * 1024;
+/// Packets that QUIC has not read yet, about 6 MB.
+const MAX_ARRIVED: usize = 4096;
 /// A link without a session after this time is of no use.
 pub(crate) const SESSION_DEADLINE: Duration = Duration::from_secs(15);
 /// Lets the last packets leave, which say why a session has ended.
@@ -233,6 +235,10 @@ impl Radio {
     pub(crate) fn deliver(&self, address: SocketAddr, packet: Vec<u8>) {
         let waker = {
             let mut arrived = lock(&self.arrived);
+            // QUIC sends again what is lost, more slowly.
+            if arrived.packets.len() >= MAX_ARRIVED {
+                return;
+            }
             arrived.packets.push_back((address, packet));
             arrived.waker.take()
         };

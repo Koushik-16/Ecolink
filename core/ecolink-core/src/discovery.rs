@@ -39,7 +39,8 @@ pub(crate) fn start(inner: &Arc<Inner>) -> Option<ServiceDaemon> {
             let ServiceEvent::ServiceResolved(service) = event else { continue };
             let Some(id) = service.get_property_val_str("id") else { continue };
             // Devices also announce 127.0.0.1, which would point back at ourselves.
-            for ip in service.get_addresses_v4().into_iter().filter(|ip| !ip.is_loopback()) {
+            // And anybody can announce anything, so only the local network counts.
+            for ip in service.get_addresses_v4().into_iter().filter(|ip| ip.is_private() || ip.is_link_local()) {
                 inner.peer_found(id, SocketAddr::from((ip, service.get_port())));
             }
         }

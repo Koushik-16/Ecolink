@@ -15,12 +15,14 @@ use tokio::sync::{Semaphore, watch};
 
 use crate::node::{Inner, NodeEvent, lock};
 use crate::proto::{FileAnswer, FileOffer, FileResult, StreamHeader, stream_header::Content};
+use crate::model::turns_text;
 use crate::{CoreError, identity, radio, wire};
 
 const BUFFER: usize = 1024 * 1024;
 const REPORT_INTERVAL: Duration = Duration::from_millis(250);
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 const PARALLEL_FILES: usize = 3;
+const MAX_FOLDERS: usize = 64;
 const STAGING_FOLDER: &str = ".incoming";
 const STAGING_LIFETIME: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 /// `FileAnswer::error` for a file that the receiver no longer wants.
@@ -642,25 +644,27 @@ fn staging_key(device_id: &str, offer: &FileOffer) -> String {
 /// Turns a name from another device into a relative path that stays inside the
 /// receive folder and is valid on Windows and Android.
 fn safe_path(name: &str) -> PathBuf {
-    let mut path = PathBuf::new();
+    let mut parts = Vec::new();
     for part in name.split(['/', '\\']) {
         let clean: String = part
             .chars()
-            .map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c })
+            .map(|c| if c.is_control() || turns_text(c) || "<>:\"|?*".contains(c) { '_' } else { c })
             .collect();
         // Windows drops dots and spaces at the end; leading dots would hide the file.
         let clean = clean.trim_end_matches(['.', ' ']).trim_start_matches(['.', ' ']);
         if clean.is_empty() {
             continue;
         }
-        let stem = clean.split('.').next().unwrap_or_default().to_ascii_uppercase();
-        let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || (stem.len() == 4
+        let stem = clean.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+        let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || (stem.chars().count() == 4
                 && (stem.starts_with("COM") || stem.starts_with("LPT"))
-                && stem.ends_with(|c: char| c.is_ascii_digit()));
+                && stem.ends_with(|c: char| c.is_ascii_digit() || "¹²³".contains(c)));
         let short = shorten(clean);
-        path.push(if reserved { format!("_{short}") } else { short });
+        parts.push(if reserved { format!("_{short}") } else { short });
     }
+    // Nobody has more folders in each other, and the system would fail with thousands.
+    let path: PathBuf = parts.split_off(parts.len().saturating_sub(MAX_FOLDERS)).into_iter().collect();
     if path.as_os_str().is_empty() { PathBuf::from("file") } else { path }
 }
 
@@ -709,12 +713,22 @@ mod tests {
             (".hidden", "hidden"),
             ("con.txt", "_con.txt"),
             ("com1", "_com1"),
+            ("COM²", "_COM²"),
+            ("nul .txt", "_nul .txt"),
+            ("photo\u{202E}gpj.exe", "photo_gpj.exe"),
             ("name. . ", "name"),
             ("..", "file"),
             ("", "file"),
         ] {
             assert_eq!(safe_path(name), expected.split('/').collect::<PathBuf>(), "{name}");
         }
+    }
+
+    #[test]
+    fn too_many_folders_are_left_out() {
+        let path = safe_path(&format!("{}b.txt", "a/".repeat(100_000)));
+        assert_eq!(path.components().count(), MAX_FOLDERS);
+        assert!(path.ends_with("a/b.txt"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use quinn::{Connection, ConnectionError, Endpoint, EndpointConfig, Incoming, RecvStream, SendStream, VarInt};
 use tokio::runtime::{Handle, Runtime};
-use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, Semaphore, mpsc as queue, oneshot, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, mpsc as queue, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -68,6 +68,8 @@ const SILENCE: Duration = Duration::from_secs(10);
 /// Connections that have not yet proved they belong to a paired device. Many devices may
 /// come back at the same time, each over all addresses it knows.
 const MAX_GREETINGS: usize = 64;
+/// All devices behind the hotspot of another one can have the same address.
+const MAX_GREETINGS_OF_ONE: usize = 24;
 pub(crate) const MAX_ENDPOINTS: usize = 4;
 /// A woken device needs some time to connect; later calls would only surprise.
 const WAKE_CALL_LIFETIME: Duration = Duration::from_secs(90);
@@ -755,6 +757,42 @@ impl Attempt {
     }
 }
 
+/// Connections that have not yet shown who they are, by address. One machine must not
+/// be able to keep all others out.
+#[derive(Clone, Default)]
+struct Greetings(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+struct Greeting(Greetings, IpAddr);
+
+impl Greetings {
+    fn begin(&self, address: IpAddr) -> Option<Greeting> {
+        let mut running = lock(&self.0);
+        let all: usize = running.values().sum();
+        let same = running.get(&address).copied().unwrap_or(0);
+        if all >= MAX_GREETINGS || same >= MAX_GREETINGS_OF_ONE {
+            return None;
+        }
+        running.insert(address, same + 1);
+        Some(Greeting(self.clone(), address))
+    }
+
+    fn is_busy(&self) -> bool {
+        lock(&self.0).values().sum::<usize>() >= MAX_GREETINGS / 2
+    }
+}
+
+impl Drop for Greeting {
+    fn drop(&mut self) {
+        let mut running = lock(&self.0.0);
+        if let Some(count) = running.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                running.remove(&self.1);
+            }
+        }
+    }
+}
+
 enum Notice {
     Event(Box<NodeEvent>),
     /// Answered when all earlier events were delivered.
@@ -1047,17 +1085,23 @@ impl Inner {
     // ---- Accepting -------------------------------------------------------
 
     async fn accept_loop(self: Arc<Self>, endpoint: Endpoint) {
-        let greetings = Arc::new(Semaphore::new(MAX_GREETINGS));
+        let greetings = Greetings::default();
         while let Some(incoming) = endpoint.accept().await {
-            let Ok(permit) = greetings.clone().try_acquire_owned() else {
+            let address = incoming.remote_address();
+            // With many at once, some may come from made-up addresses. Only a real one
+            // can answer this, and tries again by itself.
+            if greetings.is_busy() && !incoming.remote_address_validated() && incoming.may_retry() {
+                let _ = incoming.retry();
+                continue;
+            }
+            let Some(greeting) = greetings.begin(address.ip()) else {
                 incoming.refuse();
                 continue;
             };
             let inner = self.clone();
-            let address = incoming.remote_address();
             self.tasks.spawn(async move {
                 let greeted = timeout(GREETING_TIMEOUT, inner.greet(incoming)).await;
-                drop(permit);
+                drop(greeting);
                 if let Ok(Some(session)) = greeted {
                     inner.run_session(session).await;
                 }
@@ -1121,6 +1165,7 @@ impl Inner {
                 return None;
             }
         }
+        tls::trust(&connection);
         let attempt = self.attempt_of(&id, number);
         Some(Established {
             device_id: id,
@@ -1319,7 +1364,11 @@ impl Inner {
             }
             let Some(peer) = lock(&self.peers).get(&id).cloned() else { return };
             let is_dialer = self.is_dialer(&peer);
-            if !is_dialer && self.is_called_within(&id, PATIENCE, &mut session_change).await {
+            // The user may disconnect the device while this side waits. A call would then
+            // show up at the other end for a moment.
+            if !is_dialer
+                && (self.is_called_within(&id, PATIENCE, &mut session_change).await || self.is_paused(&id))
+            {
                 continue;
             }
             let help = async {
@@ -2255,6 +2304,17 @@ mod tests {
         // Not every system tells the address.
         assert!(!is_lost(None, &[hotspot]));
         assert!(!is_lost(Some(Ipv4Addr::UNSPECIFIED.into()), &[hotspot]));
+    }
+
+    #[test]
+    fn one_address_cannot_take_all_greetings() {
+        let (one, other): (IpAddr, IpAddr) = ("10.0.0.1".parse().unwrap(), "10.0.0.2".parse().unwrap());
+        let greetings = Greetings::default();
+        let taken: Vec<_> = std::iter::from_fn(|| greetings.begin(one)).collect();
+        assert_eq!(taken.len(), MAX_GREETINGS_OF_ONE);
+        assert!(greetings.begin(other).is_some());
+        drop(taken);
+        assert!(greetings.begin(one).is_some() && lock(&greetings.0).is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
-use quinn::{ClientConfig, IdleTimeout, ServerConfig, TransportConfig};
+use quinn::{ClientConfig, Connection, IdleTimeout, ServerConfig, TransportConfig, VarInt};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{AlwaysResolvesClientRawPublicKeys, Resumption};
 use rustls::crypto::{CryptoProvider, ring, verify_tls13_signature_with_raw_key};
@@ -79,7 +79,17 @@ fn certified_key(identity: &Identity) -> Result<Arc<CertifiedKey>, CoreError> {
     Ok(Arc::new(CertifiedKey::new(vec![public], signer)))
 }
 
-fn transport() -> Arc<TransportConfig> {
+/// What a known device may send before it has to wait.
+const RECEIVE_WINDOW: VarInt = VarInt::from_u32(32 * 1024 * 1024);
+const MAX_STREAMS: VarInt = VarInt::from_u32(256);
+
+/// Anybody in the network can open a connection, so it starts with room for a greeting only.
+pub(crate) fn trust(connection: &Connection) {
+    connection.set_receive_window(RECEIVE_WINDOW);
+    connection.set_max_concurrent_bi_streams(MAX_STREAMS);
+}
+
+fn transport() -> TransportConfig {
     let mut transport = TransportConfig::default();
     // Phones stop for a while when they are locked. A short sleep must not end the session.
     // A changed network is noticed at once, without this timeout; see `network_changed`.
@@ -87,13 +97,14 @@ fn transport() -> Arc<TransportConfig> {
     transport.max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(30)).unwrap()));
     // Room for a full-speed file transfer on fast Wi-Fi.
     transport.stream_receive_window((8u32 * 1024 * 1024).into());
-    transport.receive_window((32u32 * 1024 * 1024).into());
+    transport.receive_window(RECEIVE_WINDOW);
     transport.send_window(16 * 1024 * 1024);
-    transport.max_concurrent_bidi_streams(256u32.into());
+    transport.max_concurrent_bidi_streams(MAX_STREAMS);
+    transport.max_concurrent_uni_streams(0u32.into());
     // Packets of other devices, see `relay`. When it is full, the oldest ones are
     // dropped. A larger one would only add delay.
     transport.datagram_send_buffer_size(DATAGRAM_BUFFER);
-    Arc::new(transport)
+    transport
 }
 
 fn server_tls(identity: &Identity) -> Result<rustls::ServerConfig, CoreError> {
@@ -111,7 +122,10 @@ fn server_tls(identity: &Identity) -> Result<rustls::ServerConfig, CoreError> {
 pub(crate) fn server_config(identity: &Identity) -> Result<ServerConfig, CoreError> {
     let crypto = QuicServerConfig::try_from(server_tls(identity)?).map_err(tls_setup)?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
-    config.transport_config(transport());
+    let mut transport = transport();
+    transport.receive_window((128u32 * 1024).into());
+    transport.max_concurrent_bidi_streams(1u32.into());
+    config.transport_config(Arc::new(transport));
     Ok(config)
 }
 
@@ -136,7 +150,7 @@ pub(crate) fn client_config(identity: &Identity, expected: [u8; 32]) -> Result<C
     let tls = client_tls(identity, expected, crypto_provider())?;
     let crypto = QuicClientConfig::try_from(tls).map_err(tls_setup)?;
     let mut config = ClientConfig::new(Arc::new(crypto));
-    config.transport_config(transport());
+    config.transport_config(Arc::new(transport()));
     Ok(config)
 }
 
