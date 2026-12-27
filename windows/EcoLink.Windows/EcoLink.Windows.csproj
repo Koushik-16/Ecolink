@@ -24,8 +24,6 @@
     <PublishReadyToRun>true</PublishReadyToRun>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <DebugType>none</DebugType>
-    <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)..\..'))=/</PathMap>
   </PropertyGroup>
 
   <!-- scripts\package.ps1: a package for the Microsoft Store, which signs it and needs .NET inside. -->
