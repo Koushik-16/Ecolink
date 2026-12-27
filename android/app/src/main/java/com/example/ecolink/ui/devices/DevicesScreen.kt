@@ -663,12 +663,12 @@ internal enum class Quick(@param:DrawableRes val icon: Int, @param:StringRes val
 /** At most four, so that they fit in one row; the most useful one first. */
 internal fun quickActions(device: LinkedDevice): List<Quick> {
     if (device.isPaused) return listOf(Quick.Connect)
-    if (!device.isConnected) return listOf(Quick.Wake, Quick.Send)
+    if (!device.isConnected) return listOfNotNull(Quick.Wake, Quick.Send.takeIf { device.takesFiles })
     return listOfNotNull(
         Quick.Mirror.takeIf { "screen" in device.features },
         Quick.Calls.takeIf { "calls" in device.features || CallCenter.CALLS_OFF in device.features },
         Quick.Files.takeIf { "browse" in device.features },
-        Quick.Send,
+        Quick.Send.takeIf { device.takesFiles },
         Quick.Ring,
     ).take(4)
 }

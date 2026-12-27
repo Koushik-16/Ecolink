@@ -328,7 +328,11 @@ open class ScreensTest {
         assertEquals(listOf(Quick.Connect), quickActions(tablet.copy(isPaused = true)))
         assertEquals(emptyList<Any>(), controlsFor(tablet.copy(isPaused = true), all))
         val asking = phone.copy(offered = setOf("calls_off"))
-        assertEquals(listOf(Quick.Calls, Quick.Send, Quick.Ring), quickActions(asking))
+        assertEquals(listOf(Quick.Calls, Quick.Ring), quickActions(asking))
+        // Turned off here: no files, neither now nor later. What is opened there would arrive as one.
+        val off = setOf(Part.Files)
+        assertEquals(listOf(Quick.Ring), quickActions(pc.copy(off = off)))
+        assertEquals(listOf(Quick.Wake), quickActions(tablet.copy(off = off)))
     }
 
     @Test fun dialer() = picture("dialer") { Calls(quiet) }

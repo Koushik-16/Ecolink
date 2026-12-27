@@ -28,6 +28,9 @@ data class LinkedDevice(
     /** What can be used now: offered there, and not turned off here. */
     val features: Set<String> = usable(offered, off)
 
+    /** Files wait for a device that is away. What it wants then is not known. */
+    val takesFiles: Boolean get() = if (isConnected) "files" in features else Part.Files.isOn(off)
+
     /** Without a network in common: slower, and without live pictures and sound. */
     val isOverBluetooth: Boolean get() = address?.substringBefore(':') == "bluetooth"
 

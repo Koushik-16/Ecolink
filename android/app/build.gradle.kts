@@ -63,9 +63,11 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            // Shrinking only some packages broke Kotlin's own classes, and the app closed at the start.
-            // Before turning this on, start and try the release build on a device.
-            optimization { enable = false }
+            // Removes what is not used, which makes the app much smaller. Start and try the
+            // release build on a device after each change of the libraries.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {

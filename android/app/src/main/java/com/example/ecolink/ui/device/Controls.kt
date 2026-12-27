@@ -53,7 +53,7 @@ private val SENDING = listOf(Control.SendPhotos, Control.SendFiles, Control.Send
 fun controlsFor(other: LinkedDevice, ownAbilities: Set<String>): List<Control> {
     if (other.isPaused) return emptyList()
     // Files wait for a device that is away; everything else needs a connection.
-    if (!other.isConnected) return listOf(Control.Ring) + SENDING
+    if (!other.isConnected) return listOf(Control.Ring) + if (other.takesFiles) SENDING else emptyList()
     val theirs = other.features
     val isPc = other.peer.kind == DeviceKind.PC
     // Screens and cameras go to the Windows app and to every device that says it can show them.
@@ -70,7 +70,7 @@ fun controlsFor(other: LinkedDevice, ownAbilities: Set<String>): List<Control> {
         if ("capture" in theirs) add(Control.TakePhoto)
         add(Control.Ring)
         if ("ping" in theirs) add(Control.Ping)
-        if ("files" in theirs) addAll(SENDING)
+        if (other.takesFiles) addAll(SENDING)
         if ("clipboard" in theirs) add(Control.SendClipboard)
         if (isPc && "files" in theirs) add(Control.NewPhotos)
         if (hasViewer && "screen" in ownAbilities) add(Control.ShareScreen)

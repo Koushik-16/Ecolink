@@ -52,6 +52,7 @@ import com.example.ecolink.ui.icon
 import com.example.ecolink.ui.isNarrow
 import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.theme.BrandGradient
+import kotlin.math.abs
 
 /**
  * All devices at a glance, connected as they really are: through other devices, over the
@@ -109,8 +110,6 @@ private fun Links(devices: List<LinkedDevice>, ownKind: DeviceKind, traffic: Map
     val places = remember(devices) { mapPlaces(devices) }
     val hasNames = devices.size <= MOST_WITH_NAMES
     val badge = if (hasNames) 48.dp else (504 / devices.size).coerceIn(20, 40).dp
-    // What a device needs on each side of its middle.
-    val besides = if (hasNames) LABEL / 2 else badge / 2
     val above = if (hasNames) 0.dp else badge / 2
     val hasMotion = remember { ValueAnimator.areAnimatorsEnabled() }
     val travel by rememberInfiniteTransition("links").animateFloat(
@@ -127,6 +126,8 @@ private fun Links(devices: List<LinkedDevice>, ownKind: DeviceKind, traffic: Map
     ) {
         val density = LocalDensity.current
         val width = maxWidth
+        // What a device needs on each side of its middle. Three names have to fit on a narrow phone.
+        val besides = if (hasNames) minOf(LABEL, width / 3) / 2 else badge / 2
         val high = maxHeight
         /** In pixels. */
         fun place(position: Offset) = with(density) {
@@ -140,7 +141,8 @@ private fun Links(devices: List<LinkedDevice>, ownKind: DeviceKind, traffic: Map
             val end = place(places.others.getValue(device.peer.deviceId))
             val hub = wayTo(device, devices).dropLast(1).lastOrNull() ?: return Leg(middle, end, 0f)
             val start = place(places.others.getValue(hub.peer.deviceId))
-            val bend = with(density) { 85.dp.toPx() }
+            // Half way to this device at most, which is in the middle.
+            val bend = minOf(with(density) { 85.dp.toPx() }, abs(end.x - middle.x) * 0.64f)
             return Leg(start, end, if (!hasNames || start.x != end.x) 0f else if (middle.x < end.x) -bend else bend)
         }
         val connected = devices.filter { it.isConnected }

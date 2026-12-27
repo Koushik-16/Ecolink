@@ -53,7 +53,9 @@ class ShareActivity : ComponentActivity() {
         setContent {
             val state by link.state.collectAsStateWithLifecycle()
             // A text cannot wait for a device; files can.
-            val devices = state.devices.filter { it.isConnected || files.isNotEmpty() }
+            val devices = state.devices.filter {
+                if (files.isNotEmpty()) it.takesFiles else "clipboard" in it.features || "links" in it.features
+            }
             EcolinkTheme {
                 AlertDialog(
                     onDismissRequest = ::finish,
