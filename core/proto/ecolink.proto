@@ -127,9 +127,11 @@ message Reach {
 }
 
 // What the sender measures on this session. Both sides show the lower value, so that
-// they show the same one.
+// they show the same one. Sent every 3 seconds.
 message Latency {
   uint32 rtt_ms = 1;
+  uint64 number = 2;  // counts these messages, from 1
+  uint64 answer = 3;  // the last number received: proves that both directions work
 }
 
 // Before Hello, to measure another way to a connected device. Answered by the same.

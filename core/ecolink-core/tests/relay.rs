@@ -328,6 +328,16 @@ fn a_way_leads_over_bluetooth_only_once() {
     assert_eq!((one.way(other), other.way(one)), (None, None));
 }
 
+/// A hotspot may give its guest the same port outside. The packets for its own EcoLink
+/// would then arrive at the guest.
+#[test]
+fn outgoing_sessions_have_a_port_of_their_own() {
+    let all = network(&[Pc, Phone], &[(0, 1)]);
+    all[0].wait_way(&all[1], |_| true);
+    let seen: std::net::SocketAddr = all[0].way(&all[1]).unwrap().parse().unwrap();
+    assert_ne!(seen.port(), all[1].node.listen_port());
+}
+
 fn text(text: String) -> FeatureMessage {
     FeatureMessage::Clipboard(ClipboardItem { text, ..Default::default() })
 }

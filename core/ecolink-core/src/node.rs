@@ -59,6 +59,8 @@ pub(crate) const STABLE_SESSION: Duration = Duration::from_secs(10);
 /// Reading a large folder or a video thumbnail can take a while.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const LATENCY_INTERVAL: Duration = Duration::from_secs(3);
+/// Without an answer a session ends, also if the device can still be heard.
+const MAX_SILENCE: Duration = Duration::from_secs(30);
 /// Longer than two keep-alives: a session without any sign of life since then may be dead.
 const SILENCE: Duration = Duration::from_secs(10);
 /// Connections that have not yet proved they belong to a paired device.
@@ -185,6 +187,17 @@ impl Node {
             .map_err(network_error)?;
             (endpoint, handle)
         };
+        // Outgoing sessions have a port of their own. Behind the hotspot of another device,
+        // that one would otherwise lend its own EcoLink port to this device, and the packets
+        // for it would arrive here.
+        let (dialing_endpoint, dialing_socket) = {
+            let _context = runtime.enter();
+            let socket = UdpSocket::bind((bind_address, 0)).map_err(network_error)?;
+            let handle = socket.try_clone().map_err(network_error)?;
+            let endpoint = Endpoint::new(EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime))
+                .map_err(network_error)?;
+            (endpoint, handle)
+        };
 
         let radio = Arc::new(Radio::default());
         let radio_endpoint = {
@@ -214,7 +227,8 @@ impl Node {
             bind_address,
             started: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64),
             endpoint: Mutex::new(Some(endpoint)),
-            sockets: Mutex::new((None, vec![socket])),
+            dialing_endpoint: Mutex::new(Some(dialing_endpoint)),
+            sockets: Mutex::new((None, vec![socket, dialing_socket])),
             radio,
             channels: Mutex::default(),
             radio_endpoint: Mutex::new(Some(radio_endpoint)),
@@ -527,7 +541,11 @@ impl Node {
         if let Some(mdns) = mdns {
             let _ = mdns.shutdown();
         }
-        let endpoints = [lock(&self.inner.endpoint).take(), lock(&self.inner.radio_endpoint).take()];
+        let endpoints = [
+            lock(&self.inner.endpoint).take(),
+            lock(&self.inner.dialing_endpoint).take(),
+            lock(&self.inner.radio_endpoint).take(),
+        ];
         for endpoint in endpoints.iter().flatten() {
             endpoint.close(CLOSE_SHUTDOWN, b"");
         }
@@ -621,6 +639,8 @@ pub(crate) struct Inner {
     pub(crate) started: u64,
     /// Taken when the node stops.
     endpoint: Mutex<Option<Endpoint>>,
+    /// For sessions that this device opens.
+    dialing_endpoint: Mutex<Option<Endpoint>>,
     /// The network chosen by the app, and handles to all sockets that have to use it.
     sockets: Mutex<(Option<u64>, Vec<UdpSocket>)>,
     pub(crate) radio: Arc<Radio>,
@@ -668,6 +688,10 @@ pub(crate) struct Session {
     rtts: VecDeque<Duration>,
     /// What the other side measures, in milliseconds.
     other_rtt: Option<u32>,
+    /// Numbers of the latency messages: the last one sent, received, and answered.
+    sent: u64,
+    received: u64,
+    answered: u64,
     /// Another address at which the device was seen, and when the ways were compared.
     other_address: Option<SocketAddr>,
     compared: Instant,
@@ -1208,7 +1232,7 @@ impl Inner {
 
     /// Tries all addresses at once; only the device owning `key` can answer.
     async fn connect_any(&self, endpoints: &[SocketAddr], key: [u8; 32]) -> Option<Connection> {
-        let endpoint = lock(&self.endpoint).clone()?;
+        let endpoint = lock(&self.dialing_endpoint).clone()?;
         let config = tls::client_config(&self.identity, key).ok()?;
         let mut attempts = JoinSet::new();
         for address in endpoints {
@@ -1532,6 +1556,9 @@ impl Inner {
             reaches: vec![],
             rtts: VecDeque::new(),
             other_rtt: None,
+            sent: 0,
+            received: 0,
+            answered: 0,
             other_address: None,
             compared: Instant::now(),
             retire,
@@ -1576,7 +1603,6 @@ impl Inner {
             }
         };
         tokio::pin!(ended);
-        let mut told = 0;
         let mut is_finished = false;
         let deadline = sleep(HANDOVER);
         tokio::pin!(deadline);
@@ -1657,26 +1683,38 @@ impl Inner {
                     // Nothing is reported about a silent device, so that apps can tell long
                     // before the connection counts as lost.
                     let received = connection.stats().udp_rx.datagrams;
-                    if received != heard {
-                        heard = received;
-                        if let Some(session) = lock(&self.sessions).get_mut(&id)
-                            && session.connection.stable_id() == connection.stable_id()
-                        {
+                    let has_received = received != heard;
+                    heard = received;
+                    let (message, is_silent) = {
+                        let mut sessions = lock(&self.sessions);
+                        // Otherwise there is a newer session, and this one ends soon.
+                        let Some(session) = sessions.get_mut(&id).filter(|s| {
+                            s.connection.stable_id() == connection.stable_id()
+                        }) else { continue };
+                        if session.rtts.len() == PROBES {
+                            session.rtts.pop_front();
+                        }
+                        session.rtts.push_back(connection.rtt());
+                        // Version 0.2.0 does not answer.
+                        if has_received && session.received == 0 {
                             session.heard = Instant::now();
-                            if session.rtts.len() == PROBES {
-                                session.rtts.pop_front();
-                            }
-                            session.rtts.push_back(connection.rtt());
                         }
-                        let own = self.tell_latency(&id, &connection);
-                        // It is not shown for Bluetooth.
-                        if let Some(rtt_ms) = own.filter(|own| *own != told && !is_bluetooth(remote.ip())) {
-                            told = rtt_ms;
-                            let message = Body::Latency(proto::Latency { rtt_ms });
-                            if wire::send(&mut send, message).await.is_err() {
-                                break;
-                            }
-                        }
+                        session.sent += 1;
+                        let message = proto::Latency {
+                            rtt_ms: millis(session.rtt()),
+                            number: session.sent,
+                            answer: session.received,
+                        };
+                        (message, session.heard.elapsed() >= MAX_SILENCE)
+                    };
+                    if is_silent {
+                        break;
+                    }
+                    if has_received {
+                        self.tell_latency(&id, &connection);
+                    }
+                    if wire::send(&mut send, Body::Latency(message)).await.is_err() {
+                        break;
                     }
                 }
             }
@@ -1692,14 +1730,17 @@ impl Inner {
     }
 
     /// Reports the lower one of the measurements of both sides, so that both show the same.
-    /// Returns the own one, or nothing if there is a newer session.
-    fn tell_latency(&self, id: &str, connection: &Connection) -> Option<u32> {
+    /// Reports nothing if the device does not answer any more.
+    fn tell_latency(&self, id: &str, connection: &Connection) {
         let sessions = lock(&self.sessions);
-        let session = sessions.get(id).filter(|s| s.connection.stable_id() == connection.stable_id())?;
-        let own = millis(session.rtt());
-        let rtt_ms = session.other_rtt.map_or(own, |other| own.min(other));
-        self.emit(NodeEvent::Latency { device_id: id.to_owned(), rtt_ms });
-        Some(own)
+        if let Some(session) = sessions.get(id)
+            && session.connection.stable_id() == connection.stable_id()
+            && session.heard.elapsed() < LATENCY_INTERVAL * 5 / 2
+        {
+            let own = millis(session.rtt());
+            let rtt_ms = session.other_rtt.map_or(own, |other| own.min(other));
+            self.emit(NodeEvent::Latency { device_id: id.to_owned(), rtt_ms });
+        }
     }
 
     /// A message on the control stream. Those from newer versions are ignored.
@@ -1733,6 +1774,12 @@ impl Inner {
                     && session.connection.stable_id() == connection.stable_id()
                 {
                     session.other_rtt = Some(other.rtt_ms);
+                    session.received = other.number;
+                    // Shows that both directions work.
+                    if other.answer > session.answered {
+                        session.answered = other.answer;
+                        session.heard = Instant::now();
+                    }
                 }
                 self.tell_latency(id, connection);
             }
@@ -1894,9 +1941,13 @@ impl Inner {
     fn update_peer(&self, id: &str, hello: &proto::Hello, address: IpAddr) -> bool {
         let updated = {
             let mut peers = lock(&self.peers);
+            let is_shared = self.is_address_of_another(&peers, id, hello, address);
             let Some(peer) = peers.get_mut(id) else { return false };
             let before = peer.clone();
             describe(peer, hello, address);
+            if is_shared {
+                peer.endpoints.clone_from(&before.endpoints);
+            }
             // Otherwise a paired phone could turn itself into a second PC.
             if (peer.kind == DeviceKind::Pc) != (before.kind == DeviceKind::Pc) {
                 peer.kind = before.kind;
@@ -1907,6 +1958,23 @@ impl Inner {
             self.emit(NodeEvent::PeerUpdated { peer });
         }
         true
+    }
+
+    /// A device behind the hotspot of another one seems to have the address of that one,
+    /// but cannot be called there.
+    fn is_address_of_another(
+        &self,
+        peers: &HashMap<String, PeerRecord>,
+        id: &str,
+        hello: &proto::Hello,
+        address: IpAddr,
+    ) -> bool {
+        let seen = format!("{address}:{}", hello.listen_port);
+        lock(&self.sessions).iter().any(|(other, session)| {
+            other != id
+                && session.connection.remote_address().ip() == address
+                && peers.get(other).is_some_and(|p| p.endpoints.first() == Some(&seen))
+        })
     }
 
     /// Of two devices the one with the lower id chooses the secret. It is sent in

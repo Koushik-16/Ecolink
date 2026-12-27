@@ -210,6 +210,16 @@ fn an_unknown_device_cannot_use_bluetooth() {
 /// Passes packets between the phone and the PC while the "network" is on. Of
 /// `lose` packets it loses the first one.
 fn relay(on: Arc<AtomicBool>, target: Arc<OnceLock<SocketAddr>>, lose: Option<usize>) -> SocketAddr {
+    uneven_relay(on.clone(), on, target, lose)
+}
+
+/// The two directions can be switched off on their own.
+fn uneven_relay(
+    to_pc: Arc<AtomicBool>,
+    to_phone: Arc<AtomicBool>,
+    target: Arc<OnceLock<SocketAddr>>,
+    lose: Option<usize>,
+) -> SocketAddr {
     let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
     let address = SocketAddr::from(([127, 0, 0, 1], socket.local_addr().unwrap().port()));
     std::thread::spawn(move || {
@@ -229,7 +239,7 @@ fn relay(on: Arc<AtomicBool>, target: Arc<OnceLock<SocketAddr>>, lose: Option<us
                 continue;
             }
             if let Some(to) = to
-                && on.load(Ordering::Relaxed)
+                && if from == pc { &to_phone } else { &to_pc }.load(Ordering::Relaxed)
             {
                 let _ = socket.send_to(&buffer[..length], to);
             }
@@ -309,4 +319,49 @@ fn devices_connect_although_packets_are_lost() {
     phone.node.network_changed();
     assert_eq!(phone.wait_up().0, address.to_string());
     pc.wait_up();
+}
+
+/// Behind another hotspot, answers can go to the wrong device.
+#[test]
+fn a_device_that_gets_no_answers_does_not_count_as_connected() {
+    let (to_pc, to_phone) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
+    let pc_address = Arc::new(OnceLock::new());
+    let (phone, pc) = paired(Some(uneven_relay(to_pc.clone(), to_phone, pc_address.clone(), None)));
+    pc_address.set(SocketAddr::from(([127, 0, 0, 2], pc.node.listen_port()))).unwrap();
+    phone.node.network_changed();
+    phone.wait_up();
+    let latency = |e: &NodeEvent| matches!(e, NodeEvent::Latency { .. });
+    // Usually there is one every 3 seconds.
+    std::thread::sleep(Duration::from_secs(10));
+    let events: Vec<_> = phone.events.try_iter().collect();
+    assert!(events.iter().filter(|e| latency(e)).count() >= 2, "{events:?}");
+    to_pc.store(false, Ordering::Relaxed);
+    std::thread::sleep(Duration::from_secs(12));
+    while phone.events.try_recv().is_ok() {}
+    std::thread::sleep(Duration::from_secs(12));
+    assert_eq!(phone.events.try_iter().filter(latency).count(), 0);
+    // It also ends in time, although the PC can still be heard.
+    let started = Instant::now();
+    phone.wait_down();
+    assert!(started.elapsed() < Duration::from_secs(12));
+}
+
+/// Apps say after 12 seconds that they check the connection.
+#[test]
+fn an_idle_connection_does_not_look_silent() {
+    let (phone, pc) = paired(None);
+    connect(&phone, &pc);
+    phone.wait_up();
+    pc.wait_up();
+    let start = Instant::now();
+    let mut last = [start; 2];
+    while start.elapsed() < Duration::from_secs(25) {
+        std::thread::sleep(Duration::from_millis(50));
+        for (device, last) in [&phone, &pc].into_iter().zip(&mut last) {
+            if device.events.try_iter().any(|e| matches!(e, NodeEvent::Latency { .. })) {
+                *last = Instant::now();
+            }
+            assert!(last.elapsed() < Duration::from_secs(8), "silent");
+        }
+    }
 }
