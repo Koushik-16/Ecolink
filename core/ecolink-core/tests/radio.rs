@@ -437,3 +437,96 @@ fn an_idle_connection_does_not_look_silent() {
         }
     }
 }
+
+/// Passes everything to the phone at once, but only `rate` bytes per second to the PC.
+fn slow_relay(target: Arc<OnceLock<SocketAddr>>, rate: usize) -> SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.3:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    // As in a router, there is little room for packets that wait.
+    let (queue, waiting) = std::sync::mpsc::sync_channel::<Vec<u8>>(60);
+    let (out, pc) = (socket.try_clone().unwrap(), target.clone());
+    std::thread::spawn(move || {
+        let mut free = Instant::now();
+        while let Ok(packet) = waiting.recv() {
+            free = free.max(Instant::now()) + Duration::from_secs_f64(packet.len() as f64 / rate as f64);
+            std::thread::sleep(free.saturating_duration_since(Instant::now()));
+            let _ = out.send_to(&packet, pc.get().unwrap());
+        }
+    });
+    std::thread::spawn(move || {
+        let mut phone = None;
+        let mut buffer = [0; 2048];
+        loop {
+            let Ok((length, from)) = socket.recv_from(&mut buffer) else { continue };
+            if target.get() == Some(&from) {
+                if let Some(phone) = phone {
+                    let _ = socket.send_to(&buffer[..length], phone);
+                }
+            } else if target.get().is_some() {
+                phone = Some(from);
+                let _ = queue.try_send(buffer[..length].to_vec());
+            }
+        }
+    });
+    address
+}
+
+/// Everything works at the same time, also in slow Wi-Fi: a video leaves room for a file,
+/// and neither of them holds up what the user does.
+#[test]
+fn video_files_and_messages_share_a_slow_network() {
+    const RATE: usize = 600_000;
+    let pc_address = Arc::new(OnceLock::new());
+    let (phone, pc) = paired(Some(slow_relay(pc_address.clone(), RATE)));
+    pc_address.set(SocketAddr::from(([127, 0, 0, 2], pc.node.listen_port()))).unwrap();
+    phone.node.network_changed();
+    phone.wait_up();
+    pc.wait_up();
+
+    let sender = phone.node.open_stream(pc.node.device_id(), StreamKind::Camera, StreamInfo::default()).unwrap();
+    let id = pc.wait("stream", |e| match e {
+        NodeEvent::StreamStarted { stream_id, .. } => Some(stream_id),
+        _ => None,
+    });
+    let stream = pc.node.take_stream(id).unwrap();
+    let shown = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = shown.clone();
+    std::thread::spawn(move || {
+        while let Some(frame) = stream.next() {
+            count.fetch_add(frame.data.len(), Ordering::Relaxed);
+        }
+    });
+    let folder = tempfile::tempdir().unwrap();
+    phone.node.send_file(pc.node.device_id(), file(folder.path(), "photo.jpg", 20 << 20)).unwrap();
+
+    // The video alone would need twice of what the network can carry.
+    let started = Instant::now();
+    let (mut arrived, mut waited) = (0, vec![]);
+    let mut sent = Vec::<Instant>::new();
+    while started.elapsed() < Duration::from_secs(8) {
+        let _ = sender.send(MediaFrame { data: vec![1; 40_000], time_us: 0, key: true });
+        if sent.len() < started.elapsed().as_millis() as usize / 200 {
+            let message = FeatureMessage::NotificationRemoved(sent.len().to_string());
+            phone.node.send(pc.node.device_id(), message).unwrap();
+            sent.push(Instant::now());
+        }
+        let next = Instant::now() + Duration::from_millis(33);
+        while let Ok(event) = pc.events.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            match event {
+                NodeEvent::Message { message: FeatureMessage::NotificationRemoved(number), .. } => {
+                    waited.push(sent[number.parse::<usize>().unwrap()].elapsed());
+                }
+                NodeEvent::Transfer { transfer } => arrived = transfer.transferred,
+                _ => {}
+            }
+        }
+    }
+    waited.sort();
+    let video = shown.load(Ordering::Relaxed);
+    let typical = waited.get(waited.len() / 2).copied().unwrap_or(Duration::MAX);
+    println!("file {arrived}, video {video}, {} of {} messages, typically {typical:?}", waited.len(), sent.len());
+    assert!(arrived > RATE as u64, "the file starves: {arrived}");
+    assert!(video > RATE, "the video starves: {video}");
+    assert!(waited.len() + 3 >= sent.len(), "messages are held up");
+    assert!(typical < Duration::from_millis(400), "messages wait for {typical:?}");
+}

@@ -1652,6 +1652,7 @@ impl Inner {
             attempt,
             gate,
         } = session;
+        let _ = send.set_priority(media::MESSAGE_PRIORITY);
         let remote = connection.remote_address();
         let on_radio = is_radio(remote.ip());
         let (outbox, mut outgoing) = queue::unbounded_channel();

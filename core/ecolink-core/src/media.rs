@@ -21,6 +21,10 @@ use crate::wire;
 const MAX_DELAY: Duration = Duration::from_millis(400);
 /// ... or while this many are: 0.4 s of 60 fps video or of 10 ms audio.
 const MAX_BACKLOG: usize = 40;
+/// Files and video have 0. The highest goes first, always.
+const SOUND_PRIORITY: i32 = 10;
+/// Touches, calls and everything else that the user waits for.
+pub(crate) const MESSAGE_PRIORITY: i32 = 20;
 /// How long a stream may take to go on over another way.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -190,8 +194,11 @@ pub(crate) async fn open(
 
 async fn open_on(connection: &Connection, header: &MediaHeader) -> Option<(SendStream, RecvStream)> {
     let (mut send, receive) = connection.open_bi().await.ok()?;
-    // Live streams go before files and messages.
-    let _ = send.set_priority(10);
+    // Sound needs little and must not wait. Video would leave nothing for files, so both
+    // share what there is, and the encoder adapts to it. See also `MESSAGE_PRIORITY`.
+    if !StreamKind::from_proto(header.kind).is_some_and(StreamKind::is_video) {
+        let _ = send.set_priority(SOUND_PRIORITY);
+    }
     let header = StreamHeader { content: Some(Content::Media(header.clone())) };
     wire::send_frame(&mut send, &header).await.ok()?;
     Some((send, receive))

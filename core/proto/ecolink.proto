@@ -508,6 +508,9 @@ message SettingInput {
 // Remote control. Positions are 0 to 1.
 message PointerInput {
   // For a mirrored screen: tap, swipe, long_press, text, back, home, recents, scroll.
+  // If it has the feature `live_touch`, the finger itself instead of the first three:
+  // touch_down, touch_move (at most one every 8 ms), touch_up, touch_cancel, with x, y and
+  // duration_ms, the time since touch_down. A resting finger sends nothing.
   // For a PC with the feature `touchpad`:
   // - move, wheel: to_x and to_y are the distance in points (1/160 inch of the touchpad)
   // - click, double_click, right_click, middle_click, button_down, button_up (left button)
