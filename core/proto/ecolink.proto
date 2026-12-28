@@ -340,6 +340,9 @@ message CallsInfo {
   repeated CallRoute routes = 3;
   // False without the default dialer role: only answer, reject, hang_up and dial work.
   bool full_control = 4;
+  // Id of the device where a call was answered, which may be the phone itself. Empty while
+  // nobody has. The others stop ringing and play no sound of the phone meanwhile.
+  string taken_by = 5;
 }
 
 message CallInfo {
@@ -371,9 +374,11 @@ message CallInput {
                       // voicemail, reject_text (value: the message), silence (stops the ringing), split (id of a CallMember),
                       // star, unstar (value: id of a ContactInfo), block, unblock (value: number),
                       // delete_call (value: id of a RecentCallInfo), delete_calls_with (value: number),
-                      // ask (to a phone with the feature `calls_off`: its user is asked to allow calls)
+                      // ask (to a phone with the feature `calls_off`: its user is asked to allow calls),
+                      // transfer (value: id of the device that gets the call; that of the phone: back to it)
   string call_id = 2;  // for dial: id of a SimInfo, or empty
   string value = 3;  // digit for tone, route id for route, number for dial
+  string device_id = 4;  // for answer: the device that takes the call; empty: the sender
 }
 
 message PhoneBookInfo {
@@ -535,22 +540,69 @@ message StreamControl {
     string stop = 3;             // reason, may be empty; from either side
     bool key_frame = 4;          // the decoder needs a new key frame
     CameraOptions camera = 5;    // change the running camera stream
+    CameraCapture capture = 6;   // to the device with the camera, if it has the feature `camera_control`
+    CameraState camera_state = 7;  // from it, after the start and after every change
   }
 }
 
 message StreamOptions {
-  // MIME types the receiver can decode, best first: video/hevc, video/avc, audio/opus, audio/raw
+  // MIME types the receiver can decode, best first: video/hevc, video/avc, and for sound
+  // - audio/raw24: PCM with 24 bits, packed, little endian, up to 96 kHz (feature `hires_audio`)
+  // - audio/raw: PCM with 16 bits, little endian
+  // - audio/opus: one packet of 20 ms in each frame, 48 kHz (feature `opus`). The only one for Bluetooth.
   repeated string codecs = 1;
   uint32 max_size = 2;  // longest side in pixels
   uint32 max_fps = 3;
   uint32 bitrate_kbps = 4;  // 0: the sender decides
   CameraOptions camera = 5;
+  uint32 max_sample_rate = 6;  // 0: 48000
 }
 
 message CameraOptions {
   bool front = 1;
   float zoom = 2;  // 0 or 1: no zoom
   bool torch = 3;
+  // The rest only with the feature `camera_control`.
+  string camera_id = 4;      // of a CameraLens; empty: the usual one on the side `front`
+  float exposure = 5;        // correction in EV
+  CameraPoint focus = 6;     // missing: automatic
+  string flash = 7;          // for photos: off (also when empty), on, auto
+  string white_balance = 8;  // auto (also when empty), daylight, cloudy, incandescent, fluorescent
+}
+
+// 0 to 1 in the picture as it is shown.
+message CameraPoint {
+  float x = 1;
+  float y = 2;
+}
+
+// Photos and videos have the full quality of the camera, and arrive as a normal transfer.
+message CameraCapture {
+  string action = 1;  // photo, start_video, stop_video
+  bool sound = 2;     // for start_video
+}
+
+message CameraState {
+  repeated CameraLens cameras = 1;
+  string camera_id = 2;  // the one that is used now
+  float min_exposure = 3;
+  float max_exposure = 4;  // both 0: cannot be changed
+  float exposure_step = 5;
+  repeated string white_balances = 6;
+  bool can_record = 7;
+  // How long the video is that is recorded now. Missing when none is.
+  optional uint64 recording_ms = 8;
+  CameraOptions options = 9;  // what is applied now
+  string problem = 10;        // for people: why the last wish did not work
+}
+
+message CameraLens {
+  string id = 1;
+  string name = 2;
+  string facing = 3;  // back, front, external
+  float min_zoom = 4;
+  float max_zoom = 5;
+  bool torch = 6;
 }
 
 message StreamInfo {

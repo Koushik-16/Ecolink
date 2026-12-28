@@ -423,7 +423,7 @@ impl Node {
             let header = proto::StreamHeader { content: Some(Content::Message(message)) };
             while send_large(&connection, &header).await.is_none() && inner.was_replaced(&device_id, &connection) {
                 // Once more over the new way.
-                let next = timeout(HANDOVER, inner.next_connection(&device_id, &connection)).await;
+                let next = timeout(HANDOVER, inner.next_connection(&device_id, &connection, false)).await;
                 let Ok(Some(next)) = next else { return };
                 connection = next;
             }
@@ -519,14 +519,19 @@ impl Node {
         self.inner.send_control(&device_id, Body::Stream(control))
     }
 
-    /// Starts sending a live stream. Blocks shortly.
+    /// Starts sending a live stream. Blocks shortly. Over Bluetooth only sound as `audio/opus`
+    /// works; for everything else the device is then not connected.
     pub fn open_stream(
         &self,
         device_id: String,
         kind: StreamKind,
         info: StreamInfo,
     ) -> Result<Arc<MediaSender>, CoreError> {
-        let connection = self.inner.network_connection(&device_id)?;
+        let connection = if kind.fits_bluetooth(&info) {
+            self.inner.connection(&device_id)?
+        } else {
+            self.inner.network_connection(&device_id)?
+        };
         let inner = self.inner.clone();
         self.run(async move { media::open(inner, device_id, connection, kind, info).await })?
             .ok_or(CoreError::ConnectionLost)
@@ -615,7 +620,7 @@ impl Node {
                 if answer != Err(CoreError::ConnectionLost) || is_final || !inner.was_replaced(&id, &connection) {
                     return answer;
                 }
-                let next = inner.next_connection(&id, &connection).await.ok_or(CoreError::ConnectionLost)?;
+                let next = inner.next_connection(&id, &connection, false).await.ok_or(CoreError::ConnectionLost)?;
                 browse::ask(next, request).await
             };
             timeout(ANSWER_TIMEOUT, answer).await.unwrap_or(Err(CoreError::ConnectionLost))
@@ -992,10 +997,12 @@ impl Inner {
     }
 
     /// The session that replaced `old`, which was closed because of it.
-    pub(crate) async fn next_connection(&self, id: &str, old: &Connection) -> Option<Connection> {
+    /// Leaves Bluetooth out, unless `any_way` is set.
+    pub(crate) async fn next_connection(&self, id: &str, old: &Connection, any_way: bool) -> Option<Connection> {
         let mut change = self.session_change.subscribe();
         loop {
-            if let Some(new) = self.network_connection(id).ok().filter(|c| c.stable_id() != old.stable_id()) {
+            let new = if any_way { self.connection(id) } else { self.network_connection(id) };
+            if let Some(new) = new.ok().filter(|c| c.stable_id() != old.stable_id()) {
                 return Some(new);
             }
             change.changed().await.ok()?;

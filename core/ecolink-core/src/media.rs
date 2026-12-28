@@ -14,6 +14,7 @@ use crate::identity::random_bytes;
 use crate::node::{Inner, NodeEvent, lock};
 use crate::proto::stream_header::Content;
 use crate::proto::{self, MediaHeader, StreamHeader, StreamInfo};
+use crate::radio::is_radio;
 use crate::wire;
 
 /// New frames are dropped while an older one is on its way for this long ...
@@ -57,6 +58,11 @@ impl StreamKind {
     fn is_video(self) -> bool {
         matches!(self, Self::Screen | Self::Camera)
     }
+
+    /// Whether Bluetooth is fast enough for it.
+    pub(crate) fn fits_bluetooth(self, info: &StreamInfo) -> bool {
+        !self.is_video() && info.codec == "audio/opus"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -76,6 +82,9 @@ pub enum SendOutcome {
     Dropped,
     /// The receiver is gone. Stop capturing.
     Closed,
+    /// Only for sound: the session has moved from the network to Bluetooth or back. This
+    /// stream is over. Open another one in the format that fits.
+    WayChanged,
 }
 
 /// Sends one live stream. Dropping it ends the stream.
@@ -85,6 +94,7 @@ pub struct MediaSender {
     /// When each frame that is still on its way was sent.
     backlog: Arc<Mutex<VecDeque<Instant>>>,
     needs_key: Arc<AtomicBool>,
+    way_changed: Arc<AtomicBool>,
     video: bool,
 }
 
@@ -94,7 +104,7 @@ impl MediaSender {
     pub fn send(&self, frame: MediaFrame) -> SendOutcome {
         let frames = lock(&self.frames);
         let Some(queue) = frames.as_ref().filter(|q| !q.is_closed()) else {
-            return SendOutcome::Closed;
+            return self.ended();
         };
         let mut backlog = lock(&self.backlog);
         if backlog.len() >= MAX_BACKLOG || backlog.front().is_some_and(|t| t.elapsed() > MAX_DELAY) {
@@ -110,7 +120,7 @@ impl MediaSender {
         backlog.push_back(Instant::now());
         match queue.send(frame) {
             Ok(()) => SendOutcome::Sent,
-            Err(_) => SendOutcome::Closed,
+            Err(_) => self.ended(),
         }
     }
 
@@ -118,6 +128,12 @@ impl MediaSender {
     /// Kotlin and C# reserve for freeing objects.
     pub fn stop(&self) {
         lock(&self.frames).take();
+    }
+}
+
+impl MediaSender {
+    fn ended(&self) -> SendOutcome {
+        if self.way_changed.load(Ordering::Acquire) { SendOutcome::WayChanged } else { SendOutcome::Closed }
     }
 }
 
@@ -136,7 +152,8 @@ pub(crate) async fn open(
     let (sender, mut queue) = mpsc::unbounded_channel::<MediaFrame>();
     let backlog = Arc::new(Mutex::new(VecDeque::new()));
     let needs_key = Arc::new(AtomicBool::new(false));
-    let (waiting, wants_key) = (backlog.clone(), needs_key.clone());
+    let way_changed = Arc::new(AtomicBool::new(false));
+    let (waiting, wants_key, moved) = (backlog.clone(), needs_key.clone(), way_changed.clone());
     let tasks = inner.tasks.clone();
     tasks.spawn(async move {
         let mut connection = connection;
@@ -144,11 +161,13 @@ pub(crate) async fn open(
             && inner.was_replaced(&device_id, &connection)
         {
             // There is a faster way to the device: go on there with a key frame.
-            let next = async {
-                let next = inner.next_connection(&device_id, &connection).await?;
-                Some((open_on(&next, &header).await?, next))
-            };
-            let Ok(Some((new_streams, next))) = timeout(CHANGE_TIMEOUT, next).await else { return };
+            let next = inner.next_connection(&device_id, &connection, !kind.is_video());
+            let Ok(Some(next)) = timeout(CHANGE_TIMEOUT, next).await else { return };
+            if is_radio(next.remote_address().ip()) != is_radio(connection.remote_address().ip()) {
+                moved.store(true, Ordering::Release);
+                return;
+            }
+            let Ok(Some(new_streams)) = timeout(CHANGE_TIMEOUT, open_on(&next, &header)).await else { return };
             {
                 // `MediaSender::send` holds this lock too, so no frame slips through.
                 let mut waiting = lock(&waiting);
@@ -164,6 +183,7 @@ pub(crate) async fn open(
         frames: Mutex::new(Some(sender)),
         backlog,
         needs_key,
+        way_changed,
         video: kind.is_video(),
     }))
 }

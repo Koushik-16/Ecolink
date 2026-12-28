@@ -2,8 +2,8 @@
 //!
 //! The platform opens a Bluetooth stream (RFCOMM) and passes its bytes on. The
 //! normal QUIC session runs through it, so encryption, trust and messages are
-//! the same as over Wi-Fi. Bluetooth is slow: live streams and large files have
-//! to wait for the network.
+//! the same as over Wi-Fi. Bluetooth is slow: live pictures and large files have
+//! to wait for the network, and sound has to be compressed.
 //!
 //! On the stream, every packet follows its length (two bytes, big endian). The
 //! first packet of each side names the device, so the other one knows which key
@@ -43,8 +43,10 @@ const LINGER: Duration = Duration::from_millis(500);
 pub(crate) const ADDRESS: &str = "bluetooth";
 /// Larger files wait for the network.
 pub(crate) const MAX_FILE: u64 = 20 * 1024 * 1024;
-const TOO_SLOW_FOR: [&str; 8] =
-    ["screen", "camera", "system_audio", "microphone", "speaker", "input", "viewer", "apps"];
+const TOO_SLOW_FOR: [&str; 6] = ["screen", "camera", "camera_control", "input", "viewer", "apps"];
+/// Works only compressed, which versions before 0.4 cannot do.
+const SOUND: [&str; 3] = ["system_audio", "microphone", "speaker"];
+const COMPRESSED_SOUND: &str = "opus";
 
 /// The sending half of an open Bluetooth stream.
 #[uniffi::export(with_foreign)]
@@ -174,7 +176,11 @@ pub(crate) fn is_virtual(address: IpAddr) -> bool {
 
 /// What a device can do for others over Bluetooth.
 pub(crate) fn without_live(features: &mut Vec<String>) {
-    features.retain(|f| !TOO_SLOW_FOR.contains(&f.as_str()));
+    let has_sound = features.iter().any(|f| f == COMPRESSED_SOUND);
+    features.retain(|f| {
+        let feature = f.as_str();
+        !TOO_SLOW_FOR.contains(&feature) && (has_sound || !SOUND.contains(&feature))
+    });
 }
 
 pub(crate) fn pack(packet: &[u8]) -> Option<Vec<u8>> {

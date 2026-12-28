@@ -38,7 +38,8 @@ pub use store::{LogEntry, Store};
 pub use proto::app_message::FeatureMessage;
 pub use proto::stream_control::StreamAction;
 pub use proto::{
-    AppInfo, AppList, AppsRequest, CallInfo, CallInput, CallMember, CallRoute, CallsInfo, CameraOptions,
+    AppInfo, AppList, AppsRequest, CallInfo, CallInput, CallMember, CallRoute, CallsInfo, CameraCapture, CameraLens, CameraOptions, CameraPoint,
+    CameraState,
     CaptureRequest, ClipboardItem, CommandInfo, CommandList, ContactInfo, DeviceStatus, FileEntry, FolderPage, NotificationButton, NotificationInfo,
     NotificationInput, NowPlayingInfo, OpenApp, PhoneBookInfo, PlayerCommand, PlayerInfo, PointerInput, RecentCallInfo,
     SettingInput, SimInfo, SmsAttachment, SmsMessage, SmsPage, SmsRequest, SmsResult, SmsSend, SmsThread, SmsThreads, SoundOutput, StreamInfo,

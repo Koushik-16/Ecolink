@@ -1,5 +1,5 @@
 /// Protocol messages the apps use directly.
-const RECORDS: [&str; 40] = [
+const RECORDS: [&str; 44] = [
     "SoundOutput",
     "PlayerInfo",
     "CommandList",
@@ -36,6 +36,10 @@ const RECORDS: [&str; 40] = [
     "SmsResult",
     "StreamOptions",
     "CameraOptions",
+    "CameraPoint",
+    "CameraCapture",
+    "CameraState",
+    "CameraLens",
     "StreamInfo",
     "FolderPage",
     "FileEntry",

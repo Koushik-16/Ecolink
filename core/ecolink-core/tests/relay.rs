@@ -272,7 +272,7 @@ fn a_live_stream_goes_on_when_the_way_changes() {
                 match sender.send(frame(number, needs_key)) {
                     SendOutcome::Sent => needs_key = false,
                     SendOutcome::Dropped => needs_key = true,
-                    SendOutcome::Closed => panic!("the stream ended"),
+                    SendOutcome::Closed | SendOutcome::WayChanged => panic!("the stream ended"),
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }

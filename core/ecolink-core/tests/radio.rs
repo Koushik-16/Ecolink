@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use ecolink_core::{
     CallInfo, CallInput, CallsInfo, ClipboardItem, ContactInfo, CoreError, DeviceInfo, DeviceKind, DeviceStatus, FeatureMessage, FileHandle, FileSource, Node,
-    NodeConfig, NodeEvent, NodeListener, PeerRecord, PhoneBookInfo, RadioChannel, SmsThread, SmsThreads, StreamAction, StreamKind,
+    MediaFrame, MediaReceiver, MediaSender, NodeConfig, NodeEvent, NodeListener, PeerRecord, PhoneBookInfo, RadioChannel, SendOutcome, SmsThread, SmsThreads,
+    StreamAction, StreamInfo, StreamKind,
     TransferState, generate_identity,
 };
 use tempfile::TempDir;
@@ -279,6 +280,76 @@ fn the_network_replaces_bluetooth_and_is_replaced_when_it_is_gone() {
     assert_eq!(phone.wait_up().0, "bluetooth");
     phone.node.stop();
     pc.wait_down();
+}
+
+fn take_sound(device: &Device) -> Arc<MediaReceiver> {
+    let id = device.wait("sound", |e| match e {
+        NodeEvent::StreamStarted { kind: StreamKind::SystemAudio, stream_id, .. } => Some(stream_id),
+        _ => None,
+    });
+    device.node.take_stream(id).unwrap()
+}
+
+/// Sends until the stream ends, as an app does.
+fn end_of(sender: &MediaSender) -> SendOutcome {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        match sender.send(MediaFrame { data: vec![5; 300], time_us: 0, key: true }) {
+            SendOutcome::Sent | SendOutcome::Dropped => {}
+            ended => return ended,
+        }
+        assert!(Instant::now() < end, "the stream goes on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn only_compressed_sound_goes_over_bluetooth_and_a_new_way_needs_a_new_stream() {
+    let (network, pc_address) = (Arc::new(AtomicBool::new(false)), Arc::new(OnceLock::new()));
+    let address = relay(network.clone(), pc_address.clone(), None);
+    let (phone, pc) = paired(Some(address));
+    pc_address.set(SocketAddr::from(([127, 0, 0, 2], pc.node.listen_port()))).unwrap();
+    connect(&phone, &pc);
+    assert_eq!(phone.wait_up().0, "bluetooth");
+    assert_eq!(pc.wait_up().0, "bluetooth");
+
+    // Without the feature `opus`, the other device could not play it.
+    for (codec, left) in [("other", vec!["files"]), ("opus", vec!["files", "speaker", "opus"])] {
+        let features = ["files", "speaker", "camera", codec].map(String::from).to_vec();
+        pc.node.set_status(DeviceStatus { features, ..Default::default() });
+        phone.wait("features", |e| match e {
+            NodeEvent::Status { status, .. } if status.features.contains(&codec.to_string()) => {
+                let known: Vec<_> = status.features.iter().filter(|f| *f != "other").collect();
+                assert_eq!(known, left);
+                Some(())
+            }
+            _ => None,
+        });
+    }
+
+    let sound = |codec: &str| StreamInfo { codec: codec.into(), sample_rate: 48_000, channels: 2, ..Default::default() };
+    let open = |kind, codec| phone.node.open_stream(pc.node.device_id(), kind, sound(codec));
+    assert!(matches!(open(StreamKind::SystemAudio, "audio/raw"), Err(CoreError::NotConnected)));
+    assert!(matches!(open(StreamKind::Camera, "audio/opus"), Err(CoreError::NotConnected)));
+
+    let sender = open(StreamKind::SystemAudio, "audio/opus").unwrap();
+    let stream = take_sound(&pc);
+    assert_eq!(sender.send(MediaFrame { data: vec![1, 2], time_us: 7, key: true }), SendOutcome::Sent);
+    assert_eq!(stream.next().unwrap().data, [1, 2]);
+
+    // The network is back, where the sound can be better.
+    let reader = std::thread::spawn(move || while stream.next().is_some() {});
+    network.store(true, Ordering::Relaxed);
+    phone.node.network_changed();
+    assert_eq!(end_of(&sender), SendOutcome::WayChanged);
+    let sender = open(StreamKind::SystemAudio, "audio/raw").unwrap();
+    let stream = take_sound(&pc);
+    assert_eq!(sender.send(MediaFrame { data: vec![3], time_us: 8, key: true }), SendOutcome::Sent);
+    assert_eq!(stream.next().unwrap().data, [3]);
+
+    stream.stop();
+    assert_eq!(end_of(&sender), SendOutcome::Closed);
+    reader.join().unwrap();
 }
 
 #[test]
