@@ -28,7 +28,8 @@ internal sealed class Popups
     /// <summary>What is shown now, by the device and its own name for it.</summary>
     private readonly Dictionary<string, uint> _shown = [];
     private readonly Dictionary<uint, Dictionary<string, Action<string>>> _actions = [];
-    private readonly HashSet<string> _ringing = [];
+    /// <summary>The shown text of each ringing call.</summary>
+    private readonly Dictionary<string, string> _ringing = [];
     private readonly Dictionary<string, (int Count, DateTime Last)> _received = [];
     private HashSet<string> _can = [];
 
@@ -44,6 +45,7 @@ internal sealed class Popups
         hub.Pinged += (device, text) => Show($"{device.Id} ping", text.Length > 0 ? text : "Ping!", $"From {device.Name}");
         hub.BatteryLow += (device, percent) => Show($"{device.Id} battery", $"{device.Name}: {percent}% battery", "Charge it soon.", [("", () => App.Window.Open("devices"))]);
         hub.PermissionWanted += OnPermissionWanted;
+        hub.PermissionAnswered += (device, permission) => Remove($"{device.Id} {permission}");
         hub.Called += device => Show($"{device.Id} ring", $"{device.Name} is calling this PC", "Somebody is looking for it.", urgent: true, sound: "phone-incoming-call");
         Connect();
     }
@@ -105,18 +107,22 @@ internal sealed class Popups
     private void OnCallsChanged(Device phone)
     {
         var ringing = phone.Calls?.Calls.Where(c => c.State == "ringing").DistinctBy(c => c.Id).ToDictionary(c => $"{phone.Id} call {c.Id}") ?? [];
-        foreach (var gone in _ringing.Where(id => id.StartsWith(phone.Id) && !ringing.ContainsKey(id)).ToList())
+        foreach (var gone in _ringing.Keys.Where(id => id.StartsWith(phone.Id) && !ringing.ContainsKey(id)).ToList())
         {
             _ringing.Remove(gone);
             Remove(gone);
         }
         foreach (var (id, call) in ringing)
         {
-            if (!_ringing.Add(id)) continue;
-            Show(id, call.Name.Length > 0 ? call.Name : call.Number.Length > 0 ? call.Number : "Unknown number",
+            // The number or the name often arrives a moment after the ringing.
+            var title = call.Name.Length > 0 ? call.Name : call.Number.Length > 0 ? call.Number : "Unknown number";
+            var isNew = !_ringing.TryGetValue(id, out var shown);
+            if (shown == title) continue;
+            _ringing[id] = title;
+            Show(id, title,
                 $"{(call.Name.Length > 0 ? call.Number : "Incoming call")}\nCall on {phone.Name}",
                 [("", () => App.Window.Open("calls")), ("Answer", () => _hub.Call(phone, "answer", call.Id)), ("Decline", () => _hub.Call(phone, "reject", call.Id))],
-                urgent: true, sound: "phone-incoming-call");
+                urgent: true, sound: isNew ? "phone-incoming-call" : "");
         }
     }
 
@@ -148,13 +154,15 @@ internal sealed class Popups
     }
 
     /// <summary>Only the user of this PC can decide it, so the question appears here.</summary>
-    private void OnPermissionWanted(Device device, DevicePermission permission) => Show($"{device.Id} {permission}",
-        permission == DevicePermission.Control ? $"Let {device.Name} control mouse and keyboard?" : $"Let {device.Name} run commands on this PC?",
-        permission == DevicePermission.Control ? "Then it can do everything you can do here." : "Only those listed in the settings of EcoLink.",
-        [
-            ("", () => App.Window.OpenDevice(device)), ("Allow", () => _hub.SetAllowed(device, permission, true)),
-            ("Do not allow", () => _hub.SetAllowed(device, permission, false)),
-        ], urgent: true);
+    private void OnPermissionWanted(Device device, DevicePermission permission)
+    {
+        var (title, text) = DeviceHub.QuestionOf(device, permission);
+        List<(string, Action)> answers = [("", () => App.Window.OpenDevice(device))];
+        if (permission is DevicePermission.Camera or DevicePermission.Microphone) answers.Add(("Allow once", () => _hub.Answer(device, permission, PermissionAnswer.Once)));
+        answers.Add(("Always allow", () => _hub.Answer(device, permission, PermissionAnswer.Always)));
+        answers.Add(("Do not allow", () => _hub.Answer(device, permission, PermissionAnswer.No)));
+        Show($"{device.Id} {permission}", title, text, answers, urgent: true);
+    }
 
     public void ShowProblem(string title, string text) => Show($"problem {title}", title, text);
 

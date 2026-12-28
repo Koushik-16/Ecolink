@@ -11,20 +11,29 @@ public sealed partial class TransfersPage : Page
     public TransfersPage()
     {
         InitializeComponent();
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        List.ItemsSource = _shown;
         Loaded += (_, _) =>
         {
             Transfers.Items.CollectionChanged += OnItemsChanged;
             Transfers.Changed += Update;
+            Transfers.Measured += ShowTotal;
+            ShowTotal();
             Update();
         };
         Unloaded += (_, _) =>
         {
             Transfers.Items.CollectionChanged -= OnItemsChanged;
             Transfers.Changed -= Update;
+            Transfers.Measured -= ShowTotal;
         };
     }
 
     public TransferList Transfers { get; } = App.Hub.Transfers;
+
+    private readonly ShownList<TransferItem> _shown = [];
+
+    private void ShowTotal() => Total.Text = Transfers.Summary.Length > 0 ? Transfers.Summary : "Nothing is being transferred.";
 
     public static string Glyph(bool outgoing) => outgoing ? "\uE898" : "\uE896";
 
@@ -46,22 +55,15 @@ public sealed partial class TransfersPage : Page
     private void ShowList()
     {
         if (List is null) return;
-        Func<TransferItem, bool>? filter = Filter.SelectedItem?.Tag switch
+        Func<TransferItem, bool> filter = Filter.SelectedItem?.Tag switch
         {
             "active" => i => i.IsUnfinished,
             "sent" => i => i is { Outgoing: true, State: TransferState.Done },
             "received" => i => i is { Outgoing: false, State: TransferState.Done },
             "failed" => i => i.State is TransferState.Failed or TransferState.Cancelled,
-            _ => null,
+            _ => _ => true,
         };
-        if (filter is null)
-        {
-            // The list itself, so that it changes without being built again.
-            if (!ReferenceEquals(List.ItemsSource, Transfers.Items)) List.ItemsSource = Transfers.Items;
-            return;
-        }
-        var items = Transfers.Items.Where(filter).ToList();
-        if (List.ItemsSource is not List<TransferItem> old || !old.SequenceEqual(items)) List.ItemsSource = items;
+        _shown.Show(Transfers.Items.Where(filter).ToList());
     }
 
     private void OnPauseAll(object sender, RoutedEventArgs e) => Transfers.PauseAll();

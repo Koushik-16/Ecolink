@@ -25,7 +25,7 @@ public sealed class SecurityTests : HubTest
         {
             var ringing = new CallInfo("same", "123", "Ann", "ringing", time, false, false, []);
             phone.Send(desk, new FeatureMessage.NotificationPosted(new NotificationInfo($"n{time}", "app", "App", "Title", "Text", time, [], [], true)));
-            phone.Send(desk, new FeatureMessage.Calls(new CallsInfo([ringing, ringing], false, [], true)));
+            phone.Send(desk, new FeatureMessage.Calls(new CallsInfo([ringing, ringing], false, [], true, "")));
             phone.Send(desk, new FeatureMessage.NowPlaying(new NowPlayingInfo("Player", "Song", "", true, time, time, [], [], "")));
         }
         WaitUntil(() => pc.Notifications.Items.Count == 3 && pc.Devices[0].Calls is not null && pc.Devices[0].NowPlaying is { DurationMs: long.MaxValue }, "arrived");

@@ -11,7 +11,7 @@
                 <ComboBox x:Name="Sims" AutomationProperties.Name="SIM card" SelectionChanged="OnSim" />
             </WrapPanel>
             <local:ProblemsView x:Name="Problems" />
-            <StackPanel x:Name="Calls" Spacing="8" />
+            <local:CallCards x:Name="Calls" />
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <TextBox x:Name="Number" KeyDown="OnNumberKey" PlaceholderText="Name or number" TextChanged="OnTyped" />
                 <Button Grid.Column="1" Click="OnPad" AutomationProperties.Name="Number pad" ToolTip.Tip="Number pad"><PathIcon Data="{StaticResource Keyboard}" /></Button>

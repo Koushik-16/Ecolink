@@ -27,25 +27,64 @@
                 PointerMoved="OnMoved"
                 PointerPressed="OnPressed"
                 PointerReleased="OnReleased"
+                PointerCanceled="OnPointerLost"
+                PointerCaptureLost="OnPointerLost"
                 PointerWheelChanged="OnWheel" />
         </ContentControl>
         <StackPanel x:Name="Waiting" MaxWidth="360" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
             <ProgressRing x:Name="Ring" IsActive="True" />
             <TextBlock x:Name="WaitingText" HorizontalTextAlignment="Center" TextWrapping="Wrap" />
+            <Button x:Name="RetryButton" HorizontalAlignment="Center" Click="OnRetry" Content="Try again" Visibility="Collapsed" />
         </StackPanel>
-        <CommandBar x:Name="Bar" Grid.Row="1" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+        <Canvas IsHitTestVisible="False">
+            <Ellipse x:Name="FocusMark" Width="64" Height="64" Stroke="White" StrokeThickness="2" Visibility="Collapsed" />
+        </Canvas>
+        <StackPanel Margin="16" HorizontalAlignment="Center" VerticalAlignment="Top" IsHitTestVisible="False" Spacing="8">
+            <Border x:Name="Recording" Padding="12,6" HorizontalAlignment="Center" Background="#CC000000" CornerRadius="16" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="Red" />
+                    <TextBlock x:Name="RecordingTime" />
+                </StackPanel>
+            </Border>
+            <Border x:Name="Note" MaxWidth="480" Padding="12,6" HorizontalAlignment="Center" Background="#CC000000" CornerRadius="16" Visibility="Collapsed">
+                <TextBlock x:Name="NoteText" HorizontalTextAlignment="Center" TextWrapping="Wrap" />
+            </Border>
+        </StackPanel>
+        <CommandBar x:Name="Bar" Grid.Row="1" DefaultLabelPosition="Collapsed" IsDynamicOverflowEnabled="False">
             <AppBarButton x:Name="BackButton" Click="OnBack" Icon="Back" Label="Back" />
             <AppBarButton x:Name="HomeButton" Click="OnHome" Icon="Home" Label="Home" />
             <AppBarButton x:Name="RecentsButton" Click="OnRecents" Label="Recent apps">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE7C4;" /></AppBarButton.Icon>
             </AppBarButton>
+            <AppBarButton x:Name="PhotoButton" Click="OnPhoto" Icon="Camera" Label="Take a photo" />
+            <AppBarToggleButton x:Name="VideoButton" Click="OnVideo" Icon="Video" Label="Record a video" />
             <AppBarButton x:Name="SwitchButton" Click="OnSwitchCamera" Icon="Switch" Label="Switch camera" />
             <AppBarToggleButton x:Name="LightButton" Click="OnLight" Label="Light">
                 <AppBarToggleButton.Icon><FontIcon Glyph="&#xE793;" /></AppBarToggleButton.Icon>
             </AppBarToggleButton>
             <AppBarElementContainer x:Name="ZoomBox" VerticalContentAlignment="Center">
-                <Slider Width="140" Margin="8,0" AutomationProperties.Name="Zoom" Maximum="8" Minimum="1" StepFrequency="0.1" ValueChanged="OnZoom" Value="1" />
+                <Slider x:Name="ZoomSlider" Width="140" Margin="8,0" AutomationProperties.Name="Zoom" Maximum="8" Minimum="1" StepFrequency="0.1" ValueChanged="OnZoom" Value="1" />
             </AppBarElementContainer>
+            <AppBarButton x:Name="CameraButton" Label="Camera settings">
+                <AppBarButton.Icon><FontIcon Glyph="&#xE9E9;" /></AppBarButton.Icon>
+                <AppBarButton.Flyout>
+                    <Flyout>
+                        <StackPanel Width="280" Spacing="16">
+                            <ComboBox x:Name="LensBox" HorizontalAlignment="Stretch" DisplayMemberPath="Name" Header="Camera" SelectionChanged="OnLens" />
+                            <Slider x:Name="ExposureSlider" Header="Brightness" ValueChanged="OnExposure" />
+                            <ComboBox x:Name="BalanceBox" HorizontalAlignment="Stretch" Header="White balance" SelectionChanged="OnBalance" />
+                            <ComboBox x:Name="FlashBox" HorizontalAlignment="Stretch" Header="Flash for photos" SelectionChanged="OnFlash">
+                                <ComboBoxItem Content="Off" Tag="off" />
+                                <ComboBoxItem Content="On" Tag="on" />
+                                <ComboBoxItem Content="Automatic" Tag="auto" />
+                            </ComboBox>
+                            <CheckBox x:Name="SoundBox" Content="Record videos with sound" IsChecked="True" />
+                            <Button x:Name="FocusButton" Click="OnAutomaticFocus" Content="Focus automatically" />
+                            <TextBlock Style="{StaticResource SecondaryText}" Text="Click the picture to focus there. Photos and videos arrive on this PC like other files." TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Flyout>
+                </AppBarButton.Flyout>
+            </AppBarButton>
             <AppBarButton x:Name="KeysButton" Label="More keys">
                 <AppBarButton.Icon><FontIcon Glyph="&#xE765;" /></AppBarButton.Icon>
                 <AppBarButton.Flyout>
@@ -69,7 +108,7 @@
             <AppBarButton x:Name="QualityButton" Icon="Setting" Label="Quality">
                 <AppBarButton.Flyout><MenuFlyout x:Name="QualityMenu" /></AppBarButton.Flyout>
             </AppBarButton>
-            <AppBarButton Click="OnScreenshot" Icon="Camera" Label="Save picture" />
+            <AppBarButton x:Name="SaveButton" Click="OnScreenshot" Icon="Save" Label="Save picture" />
             <AppBarToggleButton x:Name="TopButton" Click="OnTop" Icon="Pin" Label="Always on top" />
             <AppBarButton Click="OnFullScreen" Icon="FullScreen" Label="Full screen (F11)" />
         </CommandBar>

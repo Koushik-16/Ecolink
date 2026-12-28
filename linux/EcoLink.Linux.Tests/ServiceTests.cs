@@ -45,11 +45,38 @@ public sealed class ServiceTests : IDisposable
     [Fact]
     public void TheVolumeScalesSamples()
     {
-        var sound = new byte[4];
-        BitConverter.TryWriteBytes(sound, (short)1000);
-        BitConverter.TryWriteBytes(sound.AsSpan(2), (short)-2000);
-        AudioLink.Scale(sound, 0.5f);
-        Assert.Equal((500, -1000), (BitConverter.ToInt16(sound), BitConverter.ToInt16(sound, 2)));
+        var sound = new float[2];
+        AudioLink.Scale([0.5f, -1], sound, 0.5f);
+        Assert.Equal([0.25f, -0.5f], sound);
+    }
+
+    [Theory]
+    [InlineData("float32le 2ch 96000Hz", 96_000)]
+    [InlineData("s16le 2ch 44100Hz", 44_100)]
+    [InlineData(null, 48_000)]
+    public void TheRateOfTheSoundServerIsRead(string? text, int expected) =>
+        Assert.Equal(expected, PcSound.RateOf(new PcSound.Output("a", "A", false, null, text)));
+
+    [Fact]
+    public void OnlyPairedPhonesCanUseThePcAsASpeaker()
+    {
+        const string music = "0000110a-0000-1000-8000-00805f9b34fb", calls = "0000111f-0000-1000-8000-00805f9b34fb", speaker = "0000110b-0000-1000-8000-00805f9b34fb", headset = "0000111e-0000-1000-8000-00805f9b34fb";
+        static IDictionary<string, IDictionary<string, object>> Object(string kind, params (string, object)[] values) =>
+            new Dictionary<string, IDictionary<string, object>> { [kind] = values.ToDictionary(v => v.Item1, v => v.Item2) };
+        var objects = new Dictionary<Tmds.DBus.ObjectPath, IDictionary<string, IDictionary<string, object>>>
+        {
+            ["/org/bluez/hci0"] = Object("org.bluez.Adapter1", ("UUIDs", new[] { speaker, headset })),
+            ["/org/bluez/hci0/a"] = Object("org.bluez.Device1", ("Alias", "Pocket"), ("Paired", true), ("UUIDs", new[] { music, calls })),
+            ["/org/bluez/hci0/b"] = Object("org.bluez.Device1", ("Alias", "Stranger"), ("Paired", false), ("UUIDs", new[] { music, calls })),
+            ["/org/bluez/hci0/c"] = Object("org.bluez.Device1", ("Alias", "Headphones"), ("Paired", true), ("UUIDs", new[] { speaker })),
+            ["/org/bluez/hci0/a/fd0"] = Object("org.bluez.MediaTransport1", ("Device", new Tmds.DBus.ObjectPath("/org/bluez/hci0/a"))),
+        };
+        var (sources, canTakeCalls) = BluetoothSpeaker.Read(objects);
+        Assert.Equal(("Pocket", true, true), (Assert.Single(sources).Name, sources[0].HasCalls, sources[0].IsOn));
+        Assert.True(canTakeCalls);
+        // The sound server does not offer it.
+        objects["/org/bluez/hci0"] = Object("org.bluez.Adapter1", ("UUIDs", Array.Empty<string>()));
+        Assert.Equal((0, false), (BluetoothSpeaker.Read(objects).Sources.Count, BluetoothSpeaker.Read(objects).CanTakeCalls));
     }
 
     [Fact]

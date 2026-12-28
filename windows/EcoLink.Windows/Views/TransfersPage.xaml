@@ -15,6 +15,7 @@
                     <Button x:Name="ClearButton" Click="OnClear" Content="Clear finished" />
                 </StackPanel>
             </Grid>
+            <TextBlock x:Name="Total" Style="{StaticResource BodyStrongTextBlockStyle}" />
             <local:ReceiveFolder />
             <SelectorBar x:Name="Filter" SelectionChanged="OnFilter">
                 <SelectorBarItem IsSelected="True" Text="All" />

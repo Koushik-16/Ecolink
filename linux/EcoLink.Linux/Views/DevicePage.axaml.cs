@@ -29,6 +29,7 @@ public sealed partial class DevicePage : PageView
         (DevicePermission.Notifications, "Show its notifications"), (DevicePermission.Clipboard, "Share the clipboard"),
         (DevicePermission.Ring, "Ring with a wake-up call"), (DevicePermission.Media, "See and control music, volume and sound output"),
         (DevicePermission.Control, "Control mouse and keyboard"), (DevicePermission.Commands, "Run the commands from the settings, such as Lock"),
+        (DevicePermission.Camera, "Use the camera without asking"), (DevicePermission.Microphone, "Use the microphone without asking"),
     ];
 
     /// <summary>Dragging the slider sends one change, when it rests.</summary>
@@ -93,7 +94,7 @@ public sealed partial class DevicePage : PageView
         (bool Possible, string Title, string Icon, Action<Control> Run)[] all =
         [
             (_device.CanShareCamera, "Camera", "Video", _ => StreamWindow.Request(_device, StreamKind.Camera)),
-            (_device.CanShareAudio, "Sound", "Speaker", at => new Flyout { Content = new SoundPanel(_device) }.ShowAt(at)),
+            (_device.CanShareAudio || _device.Features.Contains("speaker"), "Sound", "Speaker", at => new Flyout { Content = new SoundPanel(_device) }.ShowAt(at)),
             (_device.CanCallPeople, "Phone calls", "Call", _ => App.Window.Open("calls", _device)),
             (_device.CanText, "Messages", "Chat", _ => App.Window.Open("messages", _device)),
             (_device.CanBrowse, "Files", "Folder", _ => App.Window.Open("files", _device)),

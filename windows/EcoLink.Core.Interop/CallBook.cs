@@ -68,6 +68,8 @@ public sealed class CallBook
         return name.Length > 0 ? known with { Name = name } : known;
     }
 
+    internal IEnumerable<CallPerson> People => _people;
+
     public CallPerson? ForKey(string key) => _people.FirstOrDefault(p => p.Key == key);
 
     public void Save(CallPerson person)

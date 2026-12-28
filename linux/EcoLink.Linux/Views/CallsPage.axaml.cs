@@ -2,7 +2,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
-using Avalonia.Threading;
 using EcoLink.Core;
 
 namespace EcoLink.Linux.Views;
@@ -21,18 +20,14 @@ public sealed partial class CallsPage : PageView
 {
     private const int MaxRecent = 200;
     private readonly ShownList<PersonCard> _people = [];
-    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly List<Action> _ticks = [];
     private List<Device> _phones = [];
     private Device? _phone;
     private bool _updating;
-    private string _shownCalls = "";
 
     public CallsPage()
     {
         InitializeComponent();
         People.ItemsSource = _people;
-        _clock.Tick += (_, _) => _ticks.ForEach(t => t());
         foreach (var key in "123456789*0#")
         {
             var button = new Button { Content = $"{key}", Width = 72, Height = 44, Margin = new(0, 0, 4, 4), HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center };
@@ -57,14 +52,12 @@ public sealed partial class CallsPage : PageView
     {
         Hub.CallBook.Changed += UpdateSoon;
         Hub.DayChanged += UpdateSoon;
-        _clock.Start();
     }
 
     protected override void Stop()
     {
         Hub.CallBook.Changed -= UpdateSoon;
         Hub.DayChanged -= UpdateSoon;
-        _clock.Stop();
     }
 
     protected override bool Follows(Device device, string? property) =>
@@ -85,7 +78,7 @@ public sealed partial class CallsPage : PageView
         DialButton.IsEnabled = _phone is not null;
         Problems.Device = _phone ?? Hub.Devices.FirstOrDefault(d => d.Kind == DeviceKind.Phone);
         _updating = false;
-        ShowCalls();
+        Calls.Update();
         ShowPeople();
     }
 
@@ -114,61 +107,6 @@ public sealed partial class CallsPage : PageView
 
     /// <summary>Calls with the SIM card that is chosen on this page.</summary>
     public static void Dial(Device phone, string number) => App.Hub.Call(phone, "dial", SimOf(phone)?.Id ?? "", number);
-
-    // ---- Calls now ---------------------------------------------------------
-
-    private void ShowCalls()
-    {
-        var running = _phones.SelectMany(p => (p.Calls?.Calls ?? []).Select(c => (Phone: p, Call: c))).ToList();
-        var state = string.Join('|', running.Select(r => $"{r.Phone.Id}{r.Call}{r.Phone.Calls!.Muted}{string.Join(',', r.Phone.Calls.Routes.Select(o => $"{o.Id}{o.Active}"))}"));
-        if (state == _shownCalls) return;
-        _shownCalls = state;
-        Calls.Children.Clear();
-        _ticks.Clear();
-        foreach (var (phone, call) in running) Calls.Children.Add(CardOf(phone, call));
-    }
-
-    private Border CardOf(Device phone, CallInfo call)
-    {
-        var who = call.Name.Length > 0 ? call.Name : call.Number.Length > 0 ? call.Number : "Unknown number";
-        var detail = Ui.Text("", "secondary");
-        void Tick()
-        {
-            // The clocks of the phone and this PC can differ a little.
-            var time = call.ConnectedAtMs <= 0 ? "" : $" · {Format.Since(call.ConnectedAtMs):h\\:mm\\:ss}";
-            detail.Text = $"{call.State switch { "ringing" => "Incoming call", "dialing" => "Calling…", "holding" => "On hold", _ => "In a call" }}{time} · {phone.Label}";
-        }
-        Tick();
-        _ticks.Add(Tick);
-        var buttons = new WrapPanel { ItemSpacing = 8, LineSpacing = 8 };
-        void Add(string title, string action, string value = "", bool accent = false) => buttons.Children.Add(Ui.Button(title, () => Hub.Call(phone, action, call.Id, value), accent: accent));
-        if (call.State == "ringing")
-        {
-            Add("Answer", "answer", accent: true);
-            Add("Decline", "reject");
-            if (phone.HasDialerActions) Add("Silence", "silence");
-            if (phone.CanText && call.Number.Length > 0)
-            {
-                var replies = new ComboBox { PlaceholderText = "Decline with a message", ItemsSource = Hub.CallBook.Replies };
-                replies.SelectionChanged += async (_, _) =>
-                {
-                    if (replies.SelectedItem is not string text) return;
-                    if (await Hub.CallBook.DeclineAsync(phone, call, text) is { } problem) App.Window.ShowDialog("The message was not sent", Ui.Text(problem), null, ("Close", null));
-                };
-                buttons.Children.Add(replies);
-            }
-        }
-        else
-        {
-            Add("End call", "hang_up", accent: true);
-            if (phone.Calls!.FullControl) Add(phone.Calls.Muted ? "Unmute" : "Mute", phone.Calls.Muted ? "unmute" : "mute");
-            if (call.CanHold && call.State is "active" or "holding") Add(call.State == "holding" ? "Continue" : "Hold", call.State == "holding" ? "resume" : "hold");
-            if (call.CanMerge) Add("Merge", "merge");
-            foreach (var route in phone.Calls.Routes.Where(r => !r.Active)) Add(route.Name, "route", route.Id);
-            foreach (var member in call.Members) buttons.Children.Add(Ui.Button($"Talk to {(member.Name.Length > 0 ? member.Name : member.Number)} alone", () => Hub.Call(phone, "split", call.Id, member.Id)));
-        }
-        return new Border { Classes = { "card" }, Child = new StackPanel { Spacing = 8, Children = { Ui.Text(who, "strong"), detail, buttons } } };
-    }
 
     // ---- Dialling ----------------------------------------------------------
 

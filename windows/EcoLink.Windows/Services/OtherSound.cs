@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using EcoLink.Core;
 
 namespace EcoLink.App.Services;
 
@@ -17,21 +18,21 @@ internal sealed partial class OtherSound : IDisposable
     private volatile bool _stopped;
 
     /// <summary>Call it away from the UI thread. Throws a COMException if this Windows cannot do it.</summary>
-    /// <param name="received">Gets 16-bit PCM. Returns false to end the recording.</param>
-    public OtherSound(int sampleRate, int channels, Func<byte[], bool> received, Action ended)
+    /// <param name="received">Returns false to end the recording.</param>
+    public OtherSound(int sampleRate, int channels, SoundReceived received, Action ended)
     {
         _client = Activate();
-        var frameSize = channels * 2;
+        var frameSize = channels * sizeof(float);
         var format = Marshal.AllocHGlobal(18);
         try
         {
-            // WAVEFORMATEX
-            Marshal.WriteInt16(format, 0, 1);
+            // WAVEFORMATEX with floating point samples
+            Marshal.WriteInt16(format, 0, 3);
             Marshal.WriteInt16(format, 2, (short)channels);
             Marshal.WriteInt32(format, 4, sampleRate);
             Marshal.WriteInt32(format, 8, sampleRate * frameSize);
             Marshal.WriteInt16(format, 12, (short)frameSize);
-            Marshal.WriteInt16(format, 14, 16);
+            Marshal.WriteInt16(format, 14, 32);
             Marshal.WriteInt16(format, 16, 0);
             _client.Initialize(0, Loopback | EventCallback | AutoConvert | GoodQuality, BufferTime, 0, format, 0);
         }
@@ -42,11 +43,12 @@ internal sealed partial class OtherSound : IDisposable
         _client.SetEventHandle(_ready.SafeWaitHandle.DangerousGetHandle());
         _capture = (IAudioCaptureClient)_client.GetService(typeof(IAudioCaptureClient).GUID);
         _client.Start();
-        new Thread(() => Run(frameSize, received, ended)) { IsBackground = true, Name = "EcoLink PC sound", Priority = ThreadPriority.AboveNormal }.Start();
+        new Thread(() => Run(channels, received, ended)) { IsBackground = true, Name = "EcoLink PC sound", Priority = ThreadPriority.AboveNormal }.Start();
     }
 
-    private void Run(int frameSize, Func<byte[], bool> received, Action ended)
+    private void Run(int channels, SoundReceived received, Action ended)
     {
+        var samples = Array.Empty<float>();
         try
         {
             while (!_stopped)
@@ -55,11 +57,13 @@ internal sealed partial class OtherSound : IDisposable
                 while (!_stopped && _capture.GetNextPacketSize() > 0)
                 {
                     _capture.GetBuffer(out var data, out var frames, out var flags, out _, out _);
-                    var sound = new byte[frames * frameSize];
+                    var count = frames * channels;
+                    if (samples.Length < count) samples = new float[count];
                     const int silent = 2;
-                    if ((flags & silent) == 0) Marshal.Copy(data, sound, 0, sound.Length);
+                    if ((flags & silent) == 0) Marshal.Copy(data, samples, 0, count);
+                    else Array.Clear(samples, 0, count);
                     _capture.ReleaseBuffer(frames);
-                    if (sound.Length > 0 && !received(sound)) _stopped = true;
+                    if (count > 0 && !received(samples.AsSpan(0, count))) _stopped = true;
                 }
             }
             _client.Stop();

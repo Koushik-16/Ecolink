@@ -35,6 +35,7 @@ public sealed class SettingsPage : PageView
         }, below: true));
         Add(Ui.Card("Start when I sign in", "EcoLink waits in the background, so that your devices find this PC.", Ui.Switch(Autostart.IsOn, Autostart.Set)));
         Add(Ui.Card("Folder for received files", Hub.DownloadFolder, Ui.Button("Change", ChooseFolder)));
+        Add(Ui.Card("Show a small window during calls", "It stays on top of everything. Drag it to any place on the screen.", Ui.Switch(CallWindow.IsWanted, on => CallWindow.IsWanted = on)));
         Add(Ui.Card("Connect my devices to each other", "Devices paired with this PC also connect to each other and to your other PCs, without another code.",
             Ui.Switch(Hub.ConnectsDevices, on => Hub.ConnectsDevices = on)));
 

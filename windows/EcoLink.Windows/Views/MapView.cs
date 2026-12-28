@@ -73,11 +73,29 @@ public sealed partial class MapView : UserControl
     {
         var devices = ConnectionMap.Build(App.Hub);
         // Progress of a file is no reason to draw again: the dots would jump.
-        if (devices.Select(d => (d.Text, d.X, d.Y)).SequenceEqual(_devices.Select(d => (d.Text, d.X, d.Y)))) return;
+        var isSame = devices.Select(ShapeOf).SequenceEqual(_devices.Select(ShapeOf));
         _devices = devices;
+        if (isSame)
+        {
+            foreach (var device in devices)
+            {
+                if (_circles.TryGetValue(device.Device, out var circle)) Describe(circle, device.Text);
+            }
+            return;
+        }
         Visibility = DevicesPage.If(devices.Count > 0);
         Height = devices.Count switch { 1 => 100, > 10 => 420, > 8 => 340, _ => 260 };
         Draw();
+    }
+
+    private static (Device, string, double, double, LinkKind, Device?, bool, bool) ShapeOf(MapDevice d) => (d.Device, d.Device.Label, d.X, d.Y, d.Link, d.Through?.Device, d.Sends, d.Receives);
+
+    private readonly Dictionary<Device, Button> _circles = [];
+
+    private static void Describe(Button circle, string text)
+    {
+        AutomationProperties.SetName(circle, text);
+        ToolTipService.SetToolTip(circle, text);
     }
 
     private static bool Animates => new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
@@ -101,6 +119,7 @@ public sealed partial class MapView : UserControl
     {
         Stop();
         _canvas.Children.Clear();
+        _circles.Clear();
         if (ActualWidth < 1 || _devices.Count == 0) return;
         var accent = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
         var quiet = (Brush)Application.Current.Resources["ControlStrongStrokeColorDefaultBrush"];
@@ -192,9 +211,12 @@ public sealed partial class MapView : UserControl
             Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
             Content = new FontIcon { Glyph = glyph, FontSize = 20, Opacity = opacity }, IsHitTestVisible = device is not null, IsTabStop = device is not null,
         };
-        AutomationProperties.SetName(circle, text);
-        ToolTipService.SetToolTip(circle, text);
-        if (device is not null) circle.Click += (_, _) => App.Window.OpenDevice(device);
+        Describe(circle, text);
+        if (device is not null)
+        {
+            _circles[device] = circle;
+            circle.Click += (_, _) => App.Window.OpenDevice(device);
+        }
         var width = ConnectionMap.LabelWidth((at.X, at.Y), places);
         var label = new TextBlock
         {

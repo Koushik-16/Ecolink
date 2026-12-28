@@ -8,7 +8,7 @@ public sealed partial class ProblemsView : UserControl
 {
     private readonly StackPanel _list = new() { Spacing = 8 };
     private Device? _device;
-    private string _shown = "";
+    private readonly List<Problem> _shown = [];
 
     public ProblemsView()
     {
@@ -41,13 +41,25 @@ public sealed partial class ProblemsView : UserControl
     {
         if (App.Problems is not { } finder) return;
         var problems = _device is null ? finder.Items : finder.For(_device);
-        // The same buttons stay, so that nothing jumps away under the mouse.
-        var texts = string.Join('\n', problems.Select(p => $"{p.Title} {p.Details} {string.Join(' ', p.Fixes.Select(f => f.Title))}"));
+        // What is still true stays as it is, so that nothing jumps away under the mouse.
+        for (var i = _shown.Count - 1; i >= 0; i--)
+        {
+            if (problems.Any(p => p.IsSame(_shown[i]))) continue;
+            _shown.RemoveAt(i);
+            _list.Children.RemoveAt(i);
+        }
+        for (var i = 0; i < problems.Count; i++)
+        {
+            if (i < _shown.Count && problems[i].IsSame(_shown[i])) continue;
+            _shown.Insert(i, problems[i]);
+            _list.Children.Insert(i, BarOf(finder, problems[i]));
+        }
+        while (_shown.Count > problems.Count)
+        {
+            _shown.RemoveAt(problems.Count);
+            _list.Children.RemoveAt(problems.Count);
+        }
         Visibility = DevicesPage.If(problems.Count > 0);
-        if (texts == _shown) return;
-        _shown = texts;
-        _list.Children.Clear();
-        foreach (var problem in problems) _list.Children.Add(BarOf(finder, problem));
     }
 
     private static InfoBar BarOf(ProblemList finder, Problem problem)

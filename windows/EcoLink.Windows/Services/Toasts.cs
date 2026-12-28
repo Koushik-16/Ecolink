@@ -18,7 +18,8 @@ public sealed class Toasts : IDisposable
     private readonly DeviceHub _hub;
     private readonly DispatcherQueue _dispatcher;
     private readonly bool _supported;
-    private readonly HashSet<string> _ringing = [];
+    /// <summary>The shown text of each ringing call.</summary>
+    private readonly Dictionary<string, string> _ringing = [];
     private readonly Dictionary<string, (int Count, DateTime Last)> _received = [];
 
     public Toasts(DeviceHub hub, DispatcherQueue dispatcher)
@@ -41,6 +42,7 @@ public sealed class Toasts : IDisposable
         hub.Pinged += OnPinged;
         hub.BatteryLow += OnBatteryLow;
         hub.PermissionWanted += OnPermissionWanted;
+        hub.PermissionAnswered += (device, permission) => Remove(device.Id, permission.ToString());
     }
 
     public void Dispose()
@@ -98,25 +100,30 @@ public sealed class Toasts : IDisposable
     private void OnCallsChanged(Device phone)
     {
         var ringing = phone.Calls?.Calls.Where(c => c.State == "ringing").DistinctBy(c => c.Id).ToDictionary(c => $"{phone.Id} {c.Id}") ?? [];
-        foreach (var gone in _ringing.Where(id => id.StartsWith(phone.Id) && !ringing.ContainsKey(id)).ToList())
+        foreach (var gone in _ringing.Keys.Where(id => id.StartsWith(phone.Id) && !ringing.ContainsKey(id)).ToList())
         {
             _ringing.Remove(gone);
             Remove(phone.Id, "call " + gone);
         }
         foreach (var (id, call) in ringing)
         {
-            if (!_ringing.Add(id)) continue;
+            var title = call.Name.Length > 0 ? call.Name : call.Number.Length > 0 ? call.Number : "Unknown number";
+            var isNew = !_ringing.TryGetValue(id, out var shown);
+            if (shown == title) continue;
+            _ringing[id] = title;
             AppNotificationButton Button(string title, string action, AppNotificationButtonStyle style) =>
                 new AppNotificationButton(title).AddArgument("device", phone.Id).AddArgument("call", call.Id)
                     .AddArgument("action", action).SetButtonStyle(style);
             var toast = new AppNotificationBuilder()
                 .SetScenario(AppNotificationScenario.IncomingCall)
                 .AddArgument("open", "calls")
-                .AddText(call.Name.Length > 0 ? call.Name : call.Number.Length > 0 ? call.Number : "Unknown number")
+                .AddText(title)
                 .AddText(call.Name.Length > 0 ? call.Number : "Incoming call")
                 .SetAttributionText($"Call on {phone.Name}")
                 .AddButton(Button("Answer", "answer", AppNotificationButtonStyle.Success))
                 .AddButton(Button("Decline", "reject", AppNotificationButtonStyle.Critical));
+            // The number or the name often arrives a moment after the ringing.
+            if (!isNew) toast.MuteAudio();
             Show(toast, phone.Id, "call " + id);
         }
     }
@@ -175,10 +182,10 @@ public sealed class Toasts : IDisposable
         var toast = new AppNotificationBuilder()
             .SetScenario(AppNotificationScenario.Reminder)
             .AddArgument("open", "devices")
-            .AddText(permission == DevicePermission.Control ? $"Let {device.Name} control mouse and keyboard?" : $"Let {device.Name} run commands on this PC?")
-            .AddText(permission == DevicePermission.Control ? "Then it can do everything you can do here." : "Only those listed in the settings of EcoLink.")
-            .AddButton(Button("Allow", "yes"))
-            .AddButton(Button("Do not allow", "no"));
+            .AddText(DeviceHub.QuestionOf(device, permission).Title)
+            .AddText(DeviceHub.QuestionOf(device, permission).Text);
+        if (permission is DevicePermission.Camera or DevicePermission.Microphone) toast.AddButton(Button("Allow once", nameof(PermissionAnswer.Once)));
+        toast.AddButton(Button("Always allow", nameof(PermissionAnswer.Always))).AddButton(Button("Do not allow", nameof(PermissionAnswer.No)));
         Show(toast, device.Id, permission.ToString());
     }
 
@@ -216,7 +223,7 @@ public sealed class Toasts : IDisposable
         }
         else if (Value("permission") is { } name)
         {
-            if (device is not null && Enum.TryParse<DevicePermission>(name, out var permission)) _hub.SetAllowed(device, permission, Value("allow") == "yes");
+            if (device is not null && Enum.TryParse<DevicePermission>(name, out var permission) && Enum.TryParse<PermissionAnswer>(Value("allow"), out var answer)) _hub.Answer(device, permission, answer);
         }
         else if (Value("person") is { } wanted)
         {

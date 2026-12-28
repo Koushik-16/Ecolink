@@ -25,7 +25,16 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
             </Border>
-            <ContentControl x:Name="PagePlace" Grid.Column="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+            <DockPanel Grid.Column="1">
+                <!-- The user must always see that somebody uses the camera or the microphone. -->
+                <Border x:Name="Watched" Margin="16,0,16,12" Classes="warning" DockPanel.Dock="Bottom" IsVisible="False">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <TextBlock x:Name="WatchedText" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Column="1" Click="OnStopWatchers" Content="Stop" />
+                    </Grid>
+                </Border>
+                <ContentControl x:Name="PagePlace" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+            </DockPanel>
         </Grid>
         <StackPanel x:Name="Startup" MaxWidth="480" Margin="24" VerticalAlignment="Center" Spacing="12">
             <ProgressBar x:Name="StartupBar" IsIndeterminate="True" />

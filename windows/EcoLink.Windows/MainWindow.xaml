@@ -14,7 +14,23 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <!-- At the bottom, so that the pages do not move when it appears. -->
+        <StackPanel Grid.Row="2" Margin="12,0,12,0">
+            <InfoBar x:Name="Question" Margin="0,0,0,12" IsClosable="False" Severity="Informational">
+                <InfoBar.Content>
+                    <StackPanel Margin="0,0,0,12" Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="OnceButton" Click="OnAnswer" Content="Allow once" Tag="Once" />
+                        <Button Click="OnAnswer" Content="Always allow" Tag="Always" />
+                        <Button Click="OnAnswer" Content="Do not allow" Tag="No" />
+                    </StackPanel>
+                </InfoBar.Content>
+            </InfoBar>
+            <InfoBar x:Name="Watched" Margin="0,0,0,12" IsClosable="False" Severity="Warning">
+                <InfoBar.ActionButton><Button Click="OnStopWatchers" Content="Stop" /></InfoBar.ActionButton>
+            </InfoBar>
+        </StackPanel>
         <TitleBar x:Name="AppTitleBar" Title="EcoLink" BackRequested="OnBackRequested" IsBackButtonVisible="False">
             <TitleBar.IconSource>
                 <ImageIconSource ImageSource="ms-appx:///Assets/EcoLink.ico" />

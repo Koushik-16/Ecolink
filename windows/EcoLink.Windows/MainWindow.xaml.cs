@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Input;
+using EcoLink.Core;
 using EcoLink.App.Services;
 using EcoLink.App.Views;
 using H.NotifyIcon;
@@ -99,6 +100,14 @@ public sealed partial class MainWindow : Window
             QueueTray();
         };
         foreach (var device in App.Hub.Devices) device.PropertyChanged += OnDeviceChanged;
+        App.Live.Changed += ShowWatchers;
+        App.Hub.PermissionWanted += (device, permission) =>
+        {
+            _questions.Add((device, permission));
+            ShowQuestion();
+        };
+        App.Hub.PermissionAnswered += Forget;
+        App.Hub.PermissionChanged += Forget;
         UpdateTray();
         _hotkey = new Hotkey(WinRT.Interop.WindowNative.GetWindowHandle(this), () => Open("clipboard"));
     }
@@ -116,6 +125,39 @@ public sealed partial class MainWindow : Window
             item.Visibility = DevicesPage.If(group.Length == 0 || App.Hub.Uses(group));
         }
     }
+
+    private readonly List<(Device Device, DevicePermission Permission)> _questions = [];
+
+    /// <summary>Windows can hold back notifications, for example with "Do not disturb". So each question is here too.</summary>
+    private void ShowQuestion()
+    {
+        Question.IsOpen = _questions.Count > 0;
+        if (_questions.Count == 0) return;
+        var (device, permission) = _questions[0];
+        (Question.Title, Question.Message) = DeviceHub.QuestionOf(device, permission);
+        OnceButton.Visibility = DevicesPage.If(permission is DevicePermission.Camera or DevicePermission.Microphone);
+    }
+
+    private void Forget(Device device, DevicePermission permission)
+    {
+        if (_questions.RemoveAll(q => q == (device, permission) || !App.Hub.Devices.Contains(q.Device)) > 0) ShowQuestion();
+    }
+
+    private void OnAnswer(object sender, RoutedEventArgs e)
+    {
+        if (_questions.Count == 0) return;
+        App.Hub.Answer(_questions[0].Device, _questions[0].Permission, Enum.Parse<PermissionAnswer>((string)((Button)sender).Tag));
+    }
+
+    /// <summary>The user always sees who uses the camera or the microphone of this PC, also in the tray.</summary>
+    private void ShowWatchers()
+    {
+        var text = App.Live.Watchers;
+        (Watched.Message, Watched.IsOpen) = (text, text.Length > 0);
+        _tray.ToolTipText = text.Length > 0 ? $"EcoLink – {(text.Length > 100 ? text[..100] : text)}" : "EcoLink";
+    }
+
+    private void OnStopWatchers(object sender, RoutedEventArgs e) => App.Live.StopWatchers();
 
     private int _trayDevices;
     private bool _trayQueued;

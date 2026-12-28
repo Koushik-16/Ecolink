@@ -81,6 +81,18 @@
                 </StackPanel>
                 <ToggleSwitch x:Name="BatterySwitch" Grid.Column="1" MinWidth="0" AutomationProperties.Name="Warn when another battery is low" Toggled="OnBatteryToggled" />
             </Grid>
+
+            <Grid Style="{StaticResource Card}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Show ongoing calls in a small window" />
+                    <TextBlock Style="{StaticResource SecondaryText}" Text="It stays on top. Drag it wherever you want." />
+                </StackPanel>
+                <ToggleSwitch x:Name="CallSwitch" Grid.Column="1" MinWidth="0" AutomationProperties.Name="Show ongoing calls in a small window" Toggled="OnCallToggled" />
+            </Grid>
             <Grid Style="{StaticResource Card}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition />

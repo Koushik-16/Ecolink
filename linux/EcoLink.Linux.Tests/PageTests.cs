@@ -26,9 +26,17 @@ public sealed class PageTests : IDisposable
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
-    private DeviceHub Open(string name, DeviceKind kind, params string[] features)
+    internal static Task Run(Func<Task> work) => Session.Value.Dispatch(async () =>
     {
-        var hub = new DeviceHub(new DeviceHub.Options(Path.Combine(_root, name), FreePort(), "127.0.0.1", Discovery: false, kind,
+        await work();
+        return true;
+    }, CancellationToken.None);
+
+    private DeviceHub Open(string name, DeviceKind kind, params string[] features) => Open(_root, name, kind, features);
+
+    internal static DeviceHub Open(string root, string name, DeviceKind kind, params string[] features)
+    {
+        var hub = new DeviceHub(new DeviceHub.Options(Path.Combine(root, name), FreePort(), "127.0.0.1", Discovery: false, kind,
             Features: () => features, Model: kind == DeviceKind.Pc ? "Linux PC" : "Test phone"), action => Dispatcher.UIThread.Post(action));
         hub.SetSetting("device_name", name);
         hub.Start();
@@ -41,7 +49,7 @@ public sealed class PageTests : IDisposable
         return (ushort)((System.Net.IPEndPoint)free.Client.LocalEndPoint!).Port;
     }
 
-    private static async Task Until(Func<bool> condition, string what)
+    internal static async Task Until(Func<bool> condition, string what)
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (!condition())
@@ -51,7 +59,7 @@ public sealed class PageTests : IDisposable
         }
     }
 
-    private static async Task Picture(Window window, string name)
+    internal static async Task Picture(Window window, string name)
     {
         await Task.Delay(150);
         Dispatcher.UIThread.RunJobs();
@@ -61,12 +69,15 @@ public sealed class PageTests : IDisposable
         if (Environment.GetEnvironmentVariable("ECOLINK_PICTURES") is { Length: > 0 } folder) frame.Save(Path.Combine(folder, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
     }
 
+    /// <summary>The headless platform has no list of windows.</summary>
+    private static IEnumerable<Window> Opened() => CallWindow.Current is { } calls ? [calls] : [];
+
     private static IEnumerable<string> Texts(Window window) => window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? "");
 
-    private static void Press(Window window, string title)
+    internal static void Press(Window window, string title)
     {
         var button = window.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible
-            && (b.Content as string == title || b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == title)));
+            && (b.Content as string == title || Avalonia.Automation.AutomationProperties.GetName(b) == title || b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == title)));
         button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
     }
 
@@ -88,6 +99,7 @@ public sealed class PageTests : IDisposable
             File.WriteAllBytes(Path.Combine(phone.DownloadFolder, "a picture.png"), Png());
             App.Hub = pc;
             App.Problems = new ProblemList(pc, new LinuxHelp());
+            App.Live = new LiveShare(pc, new PcRecorder(), new PcCameras());
             var window = App.Window = new MainWindow { Width = 1000, Height = 760 };
             window.Show();
             window.ShowApp();
@@ -112,6 +124,21 @@ public sealed class PageTests : IDisposable
                 await Task.Delay(400);
                 await Picture(window, $"04-{page}");
             }
+            // The call stays in sight, also when the window is closed. Every second must not build a new card.
+            CallWindow.Update();
+            var small = Assert.IsType<CallWindow>(Opened().OfType<CallWindow>().SingleOrDefault());
+            await Picture(small, "08-call-window");
+            Assert.Contains("Sam", Texts(small));
+            var end = small.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "End call");
+            phone.Send(there, new FeatureMessage.Clipboard(new ClipboardItem("Something else", "", [], false)));
+            await Task.Delay(1200);
+            CallWindow.Update();
+            Assert.Same(end, small.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "End call"));
+            phone.Send(there, new FeatureMessage.Calls(new CallsInfo([], false, [], true, "")));
+            await Until(() => here.Calls is { Calls.Length: 0 }, "call ended");
+            CallWindow.Update();
+            Assert.Empty(Opened().OfType<CallWindow>());
+
             window.Open("notifications");
             await Task.Delay(50);
             Assert.Contains("Lunch?", Texts(window));
@@ -168,7 +195,7 @@ public sealed class PageTests : IDisposable
         phone.Send(pc, new FeatureMessage.NotificationPosted(new NotificationInfo("n", "chat", "Chat", "Sam", "Lunch?", now, Png(), [new NotificationButton("Reply", true), new NotificationButton("Mark as read", false)], true)));
         phone.Send(pc, new FeatureMessage.NowPlaying(new NowPlayingInfo("Music", "A song", "A band", true, 1000, 200_000, [], [], "")));
         phone.Send(pc, new FeatureMessage.Clipboard(new ClipboardItem("Copied on the phone", "", [], false)));
-        phone.Send(pc, new FeatureMessage.Calls(new CallsInfo([new CallInfo("c", "+1 555 0100", "Sam", "active", now - 65_000, true, false, [])], false, [], true)));
+        phone.Send(pc, new FeatureMessage.Calls(new CallsInfo([new CallInfo("c", "+1 555 0100", "Sam", "active", now - 65_000, true, false, [])], false, [], true, "")));
         phone.SetStatus(76, true);
     }
 }

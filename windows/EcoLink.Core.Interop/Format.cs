@@ -19,6 +19,21 @@ public static class Format
         return $"{value.ToString(digits, CultureInfo.CurrentCulture)} {units[unit]}";
     }
 
+    /// <summary>For example "12.4 MB/s" or "640 kB/s". Empty while nothing moves.</summary>
+    public static string Speed(double bytesPerSecond) => bytesPerSecond switch
+    {
+        < 1 => "",
+        < 999_500 => $"{Math.Max(bytesPerSecond / 1000, 1).ToString("0", CultureInfo.CurrentCulture)} kB/s",
+        _ => $"{(bytesPerSecond / 1_000_000).ToString("0.0", CultureInfo.CurrentCulture)} MB/s",
+    };
+
+    /// <summary>For example "2:05 left".</summary>
+    internal static string TimeLeft(double seconds)
+    {
+        var left = TimeSpan.FromSeconds(Math.Ceiling(Math.Clamp(seconds, 0, 359_999)));
+        return left.TotalHours >= 1 ? $"{(int)left.TotalHours}:{left:mm\\:ss} left" : $"{left:m\\:ss} left";
+    }
+
     /// <summary>Times come from other devices, so they can be anything: impossible ones become the nearest possible one.</summary>
     public static DateTimeOffset Date(long unixMs) => DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(unixMs, 0, MaxUnixMs));
 

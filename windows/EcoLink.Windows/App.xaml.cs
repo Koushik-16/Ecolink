@@ -21,7 +21,6 @@ public partial class App : Application
     private PcNotifications? _notifications;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _reminders, _status, _checks;
     private Toasts? _toasts;
-    private readonly Dictionary<Device, IDisposable> _speakers = [];
 
     /// <param name="showRequest">Set by another copy that was started: show the window instead.</param>
     /// <param name="name">Unique for the data folder of this copy.</param>
@@ -51,6 +50,8 @@ public partial class App : Application
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EcoLink");
 
     public static DeviceHub Hub { get; private set; } = null!;
+    /// <summary>What other devices hear and see of this PC.</summary>
+    public static LiveShare Live { get; private set; } = null!;
     /// <summary>Null until EcoLink has started.</summary>
     public static ProblemList? Problems { get; private set; }
     public static ClipboardService ClipboardService { get; private set; } = null!;
@@ -74,11 +75,14 @@ public partial class App : Application
             Hub.EventFailed += Report;
             Hub.Called += device => RingWindow.Ring(device.Name);
             Hub.StreamStarted += OnStreamStarted;
-            Hub.StreamControlled += OnStreamControlled;
+            Live = new LiveShare(Hub, new PcRecorder(), new PcCameras());
+            Live.Sound.Changed += GuardAgainstEcho;
+            Live.SoundStopped += device => _follow?.StoppedBy(device);
             Hub.Transfers.Changed += StayAwake;
             Hub.Sync.Changed += StayAwake;
             Windows.System.Power.PowerManager.PowerSupplyStatusChanged += (_, _) => dispatcher.TryEnqueue(StayAwake);
             AudioLink.Changed += () => dispatcher.TryEnqueue(GuardAgainstEcho);
+            Hub.CallsChanged += _ => CallWindow.Update();
             Hub.CallsChanged += _ => MusicPause.Update(Hub.Devices.Any(d => d.Calls is { Calls.Length: > 0 }));
             Hub.HeadphonesWanted += async (_, connect) =>
             {
@@ -90,13 +94,14 @@ public partial class App : Application
             _toasts = new Toasts(Hub, dispatcher);
             Hub.Received += OnReceived;
             Hub.Pointed += PcInput.Handle;
+            Hub.DeviceDisconnected += _ => PcInput.Release();
             Hub.Commands.Started += (device, command) =>
             {
                 if (PcCommands.Run(command) is { } problem) _toasts.ShowProblem($"{command.Name} did not work", problem);
             };
             _ = new FreezeWatch(dispatcher, Report);
             await VideoFormats.FindAsync();
-            await Headphones.RefreshAsync();
+            await Task.WhenAll(Headphones.RefreshAsync(), PcCameras.LookAsync());
             _sound = new PcSound(dispatcher);
             Hub.SettingWanted += _sound.Change;
             Hub.PlayerControlled += new PcPlayer(dispatcher).Control;
@@ -131,21 +136,31 @@ public partial class App : Application
         {
             await Headphones.RefreshAsync();
             _sound?.Refresh();
+            // A microphone may have come or gone.
+            Hub.RefreshFeatures();
             GuardAgainstEcho();
         };
         _headphones = new Headphones(() => dispatcher.TryEnqueue(() => soundChanged.Start()));
-        _follow = new SoundFollow(dispatcher, StartSpeaker, StopSpeaker);
+        _follow = new SoundFollow(dispatcher, device => Live.Sound.Start(device, StreamKind.SystemAudio, null), device => Live.Sound.Stop(device, StreamKind.SystemAudio));
         _reminders = dispatcher.CreateTimer();
         _reminders.Interval = TimeSpan.FromSeconds(15);
         _reminders.Tick += (_, _) => Hub.CallBook.Check(DateTimeOffset.Now);
         _reminders.Start();
         _status = dispatcher.CreateTimer();
         _status.Interval = TimeSpan.FromSeconds(2);
-        _status.Tick += (_, _) => Hub.Refresh(DateTime.Now);
+        _status.Tick += (_, _) =>
+        {
+            Hub.Refresh(DateTime.Now);
+            Live.Camera.Refresh();
+        };
         _status.Start();
         _checks = dispatcher.CreateTimer();
         _checks.Interval = TimeSpan.FromMinutes(1);
-        _checks.Tick += (_, _) => _ = Problems.CheckAsync();
+        _checks.Tick += async (_, _) =>
+        {
+            _ = Problems.CheckAsync();
+            if (await PcCameras.LookAsync()) Hub.RefreshFeatures();
+        };
         _checks.Start();
         // The user may have repaired something in another window, or answered the question of the firewall.
         _window.Activated += (_, e) =>
@@ -153,6 +168,8 @@ public partial class App : Application
             if (e.WindowActivationState != WindowActivationState.Deactivated) _ = Problems.CheckAsync();
         };
         _ = Problems.CheckAsync();
+        // Tests must not use the radio of the PC.
+        if (TestPort is null) _ = BluetoothSpeaker.RefreshAsync();
         _window.ShowApp();
         SendTo.Listen(_name + "-send", dispatcher, files => _window.SendFiles(files));
         if (_files is not null) _window.SendFiles(_files);
@@ -174,61 +191,21 @@ public partial class App : Application
 
     private static void OnStreamStarted(Device device, StreamInfo info, StreamKind kind, ulong id)
     {
-        if (kind is StreamKind.Screen or StreamKind.Camera) StreamWindow.Show(device, kind, info, id);
-        else if (Hub.TakeStream(id) is { } stream) AudioLink.Play(device, kind, stream, info);
-    }
-
-    /// <summary>A device wants to play the sound of this PC.</summary>
-    private void OnStreamControlled(Device device, StreamKind kind, StreamAction action)
-    {
-        if (kind != StreamKind.SystemAudio) return;
-        if (action is StreamAction.Request) StartSpeaker(device);
-        if (action is not StreamAction.Stop) return;
-        _follow?.StoppedBy(device);
-        StopSpeaker(device);
+        if (kind is StreamKind.Screen or StreamKind.Camera)
+        {
+            StreamWindow.Show(device, kind, info, id);
+            return;
+        }
+        // Two devices that play each other's sound would howl.
+        if (kind == StreamKind.SystemAudio) Live.Sound.Stop(device, kind);
+        if (Hub.TakeStream(id) is { } stream) AudioLink.Play(device, kind, stream, info);
     }
 
     public static void UpdateFollow() => ((App)Current)._follow?.Update();
 
-    private void StopSpeaker(Device device)
-    {
-        if (_speakers.Remove(device, out var running)) running.Dispose();
-        GuardAgainstEcho();
-    }
+    public static void GuardAgainstEcho() => EchoGuard.UpdateSoon(Live.Sound.Listeners(StreamKind.SystemAudio).Any(), AudioLink.IsPlayingAnything);
 
-    private async void StartSpeaker(Device device)
-    {
-        const StreamKind kind = StreamKind.SystemAudio;
-        if (_speakers.Remove(device, out var old)) old.Dispose();
-        // Two PCs that play each other's sound would howl.
-        if (AudioLink.IsPlaying(device, kind)) Hub.ControlStream(device, kind, new StreamAction.Stop(""));
-        try
-        {
-            var format = new NAudio.Wave.WaveFormat(48000, 16, 2);
-            var info = new StreamInfo("audio/raw", 0, 0, (uint)format.SampleRate, (uint)format.Channels, 0);
-            var sender = await Hub.OpenStreamAsync(device, kind, info);
-            IDisposable? speaker = null;
-            speaker = await AudioLink.CaptureAsync(sender, format,
-                isPaused: () => device.IsInCall,
-                ended: () => _window!.DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_speakers.TryGetValue(device, out var current) && current == speaker) _speakers.Remove(device);
-                    GuardAgainstEcho();
-                }));
-            // The device may have asked twice.
-            if (_speakers.Remove(device, out var other)) other.Dispose();
-            _speakers[device] = speaker;
-            GuardAgainstEcho();
-        }
-        catch (Exception e) when (e is CoreException or System.Runtime.InteropServices.COMException)
-        {
-            Hub.ControlStream(device, kind, new StreamAction.Stop("This PC has no sound output."));
-        }
-    }
-
-    public static void GuardAgainstEcho() => EchoGuard.UpdateSoon(((App)Current)._speakers.Count > 0, AudioLink.IsPlayingAnything);
-
-    public static bool PlaysOn(Device device) => ((App)Current)._speakers.ContainsKey(device);
+    public static bool PlaysOn(Device device) => Live.Sound.IsRunning(device, StreamKind.SystemAudio);
 
     public static void Quit()
     {
@@ -242,7 +219,9 @@ public partial class App : Application
         PhoneDrive.CloseAll();
         RingWindow.StopRinging();
         StreamWindow.CloseAll();
-        foreach (var speaker in app._speakers.Values) speaker.Dispose();
+        if (Hub is not null) CallWindow.CloseNow();
+        Live?.StopAll();
+        BluetoothSpeaker.CloseAll();
         if (Hub is not null) EchoGuard.Update(playsElsewhere: false, playsHere: false);
         app._toasts?.Dispose();
         app._window?.CloseForGood();

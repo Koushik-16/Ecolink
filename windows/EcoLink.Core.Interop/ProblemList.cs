@@ -24,7 +24,7 @@ public sealed record Problem(string Id, string Title, string Text, string[] Caus
 {
     public string Details => string.Join('\n', new[] { Text, Causes.Length switch { 0 => "", 1 => $"Possible cause: {Causes[0]}", _ => $"Possible causes:\n{string.Join('\n', Causes.Select(c => $"•  {c}"))}" } }.Where(t => t.Length > 0));
 
-    internal bool IsSame(Problem other) => (Id, Title, Details) == (other.Id, other.Title, other.Details)
+    public bool IsSame(Problem other) => (Id, Title, Details) == (other.Id, other.Title, other.Details)
         && Fixes.Select(f => f.Title).SequenceEqual(other.Fixes.Select(f => f.Title));
 }
 
@@ -303,7 +303,8 @@ public sealed class ProblemList
 
     private void FindSlowWays(Device device, List<Problem> found)
     {
-        if (device.IsUnsure)
+        // A short break is no reason to push the page down.
+        if (device is { IsUnsure: true, IsLost: false })
         {
             found.Add(new($"silent {device.Id}", $"{device.Name} does not answer at the moment", "The connection is still open.",
                 ["The Wi-Fi is weak or changes.", "The device just went to sleep."], [new($"Call {device.Name}", () => _hub.WakeAsync(device))]));
@@ -311,7 +312,7 @@ public sealed class ProblemList
         if (device.IsOnBluetooth || device.Through.Length > 0)
         {
             found.Add(new($"way {device.Id}", device.IsOnBluetooth ? $"{device.Name} is only connected over Bluetooth" : $"{device.Name} is connected through {device.Through}",
-                device.IsOnBluetooth ? "Messages, calls and the clipboard work. Pictures, sound and large files need Wi-Fi." : "Everything works, but more slowly. EcoLink changes to a direct way as soon as there is one.",
+                device.IsOnBluetooth ? "Messages, calls, the clipboard and compressed sound work. Live pictures and large files need Wi-Fi." : "Everything works, but more slowly. EcoLink changes to a direct way as soon as there is one.",
                 [$"Wi-Fi is off on {device.Name} or on this PC.", "The devices are in different networks, or a guest Wi-Fi keeps them apart.", .. VpnCause],
                 Some(_help.AllowInFirewall, _help.OpenNetworkSettings)));
         }

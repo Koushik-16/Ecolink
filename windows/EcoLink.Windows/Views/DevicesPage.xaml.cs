@@ -13,6 +13,8 @@ public sealed partial class DevicesPage : Page
     public DevicesPage()
     {
         InitializeComponent();
+        // Coming back, the list is where it was.
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
         Loaded += (_, _) =>
         {
             Hub.Devices.CollectionChanged += OnDevicesChanged;
@@ -32,8 +34,6 @@ public sealed partial class DevicesPage : Page
         DeviceKind.Tablet => "\uE70A",
         _ => "\uE8EA",
     };
-
-    public static string BatteryLabel(string battery) => battery.Length == 0 ? "" : $"Battery {battery}";
 
     private void OnDevicesChanged(object? sender, NotifyCollectionChangedEventArgs? e) =>
         Empty.Visibility = Hub.Devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

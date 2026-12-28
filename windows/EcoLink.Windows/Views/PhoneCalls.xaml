@@ -10,7 +10,7 @@
             <ItemsRepeater.Layout><StackLayout Spacing="8" /></ItemsRepeater.Layout>
             <ItemsRepeater.ItemTemplate>
                 <DataTemplate x:DataType="local:CallCard">
-                    <Grid Style="{StaticResource Card}">
+                    <Grid Loaded="OnCardLoaded" Style="{StaticResource Card}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition />
                             <ColumnDefinition Width="Auto" />
@@ -19,7 +19,7 @@
                             <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind Title}" />
                             <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind Detail, Mode=OneWay}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
+                        <local:WrapRow Grid.Column="1" VerticalAlignment="Center">
                             <Button Click="OnAnswer" Content="Answer" Style="{StaticResource AccentButtonStyle}" Tag="{x:Bind}" Visibility="{x:Bind Ringing}" />
                             <Button Click="OnSilence" Content="Silence" Tag="{x:Bind}" ToolTipService.ToolTip="Stop the ringing without declining" Visibility="{x:Bind CanSilence}" />
                             <DropDownButton Content="Decline with a message" Loaded="OnReplyLoaded" Tag="{x:Bind}" Visibility="{x:Bind CanReply}" />
@@ -27,7 +27,7 @@
                             <DropDownButton Content="Participants" Loaded="OnMembersLoaded" Tag="{x:Bind}" Visibility="{x:Bind IsConference}" />
                             <Button Click="OnMerge" Content="Merge" Tag="{x:Bind}" Visibility="{x:Bind CanMerge}" />
                             <Button Click="OnHangUp" Content="{x:Bind EndText}" Tag="{x:Bind}" />
-                        </StackPanel>
+                        </local:WrapRow>
                     </Grid>
                 </DataTemplate>
             </ItemsRepeater.ItemTemplate>

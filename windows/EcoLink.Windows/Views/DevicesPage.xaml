@@ -82,12 +82,9 @@
                                                 Visibility="{x:Bind IsConnected, Mode=OneWay}" />
                                             <TextBlock Grid.Column="1" Style="{StaticResource SecondaryText}" Text="{x:Bind StatusText, Mode=OneWay}" />
                                         </Grid>
-                                        <TextBlock
-                                            AutomationProperties.Name="{x:Bind local:DevicesPage.BatteryLabel(BatteryText), Mode=OneWay}"
-                                            Style="{StaticResource SecondaryText}"
-                                            Text="{x:Bind BatteryText, Mode=OneWay}"
-                                            Visibility="{x:Bind local:DevicesPage.IfText(BatteryText), Mode=OneWay}" />
-                                        <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind DetailText, Mode=OneWay}" Visibility="{x:Bind local:DevicesPage.IfText(DetailText), Mode=OneWay}" />
+                                        <!-- Always one line while connected, so that the cards below stay in place. -->
+                                        <TextBlock Style="{StaticResource SecondaryText}" Text="{x:Bind StateText, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="{x:Bind IsConnected, Mode=OneWay}" />
+                                        <TextBlock Text="{x:Bind TransferText, Mode=OneWay}" Visibility="{x:Bind local:DevicesPage.IfText(TransferText), Mode=OneWay}" />
                                     </StackPanel>
                                     <FontIcon Grid.Column="3" FontSize="12" Glyph="&#xE76C;" />
                                 </Grid>

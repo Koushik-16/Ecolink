@@ -22,6 +22,9 @@ public sealed record PhoneNumber(string Name, string Number, string Kind = "")
     public static bool Same(string digits, string other) => digits == other
         || (digits.Length >= LocalDigits && other.Length >= LocalDigits && digits[^LocalDigits..] == other[^LocalDigits..]);
 
+    /// <summary>The same for all ways to write a number, with or without a country code. Empty for hidden numbers.</summary>
+    internal static string Key(string number) => Digits(number) is { Length: > LocalDigits } digits ? digits[^LocalDigits..] : Digits(number);
+
     /// <summary>All numbers of the contacts that match, by name or digits.</summary>
     public static IEnumerable<PhoneNumber> Find(PhoneBookInfo? book, string search) => (book?.Contacts ?? [])
         .SelectMany(c => c.Numbers.Select((n, i) => new PhoneNumber(c.Name, n, c.Labels.ElementAtOrDefault(i) ?? "")))

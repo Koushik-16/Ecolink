@@ -39,6 +39,8 @@ public sealed partial class App : Application
     public static DeviceHub Hub { get; internal set; } = null!;
     public static ProblemList Problems { get; internal set; } = null!;
     public static MainWindow Window { get; internal set; } = null!;
+    /// <summary>What other devices hear and see of this PC.</summary>
+    public static LiveShare Live { get; internal set; } = null!;
     internal static ClipboardService? Clipboard => ((App)Current!)._clipboard;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -52,7 +54,11 @@ public sealed partial class App : Application
                 Report(e.Exception);
                 e.Handled = true;
             };
-            TaskScheduler.UnobservedTaskException += (_, e) => Report(e.Exception);
+            TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                // A PC without D-Bus or Bluetooth: the calls handle it, but the library forgets a task of its own each time.
+                if (!e.Exception.InnerExceptions.All(i => i is Tmds.DBus.ConnectException or Tmds.DBus.DisconnectedException)) Report(e.Exception);
+            };
             Window = new MainWindow();
             if (!StartsHidden) Window.Show();
             desktop.ShutdownRequested += (_, _) => Clean();
@@ -70,10 +76,12 @@ public sealed partial class App : Application
                 new DeviceHub.Options(DataDirectory, TestPort ?? DeviceHub.DefaultPort, TestPort is null ? "0.0.0.0" : "127.0.0.1",
                     Discovery: TestPort is null, DownloadFolder: DefaultDownloadFolder, Features: Features, Model: "Linux PC"),
                 action => Dispatcher.UIThread.Post(action)));
+            Live = new LiveShare(Hub, new PcRecorder(), new PcCameras());
+            Live.Sound.Changed += AudioLink.StopWhatComesBack;
             Hub.SaveFailed += Report;
             Hub.EventFailed += Report;
             Hub.StreamStarted += OnStreamStarted;
-            Hub.StreamControlled += OnStreamControlled;
+            Hub.CallsChanged += _ => Views.CallWindow.Update();
             Hub.Received += OnReceived;
             Hub.Transfers.Changed += KeepAwake;
             Hub.Sync.Changed += KeepAwake;
@@ -91,6 +99,7 @@ public sealed partial class App : Application
                 Hub.SettingWanted += _sound.Change;
             }
             Hub.PlayerControlled += new PcPlayer(Hub).Control;
+            Live.Changed += ShowWatchers;
             Hub.Start();
             Problems = new ProblemList(Hub, new LinuxHelp());
         }
@@ -105,6 +114,12 @@ public sealed partial class App : Application
         Every(TimeSpan.FromSeconds(2), () => Hub.Refresh(DateTime.Now));
         Every(TimeSpan.FromSeconds(15), () => Hub.CallBook.Check(DateTimeOffset.Now));
         Every(TimeSpan.FromMinutes(1), () => _ = Problems.CheckAsync());
+        Every(TimeSpan.FromSeconds(10), () =>
+        {
+            Live.Camera.Refresh();
+            LookAround();
+        });
+        LookAround();
         _ = Problems.CheckAsync();
         // The user may have repaired something in another window.
         Window.Activated += (_, _) => _ = Problems.CheckAsync();
@@ -130,16 +145,41 @@ public sealed partial class App : Application
     private static IEnumerable<string> Features() =>
     [
         .. DeviceHub.BasicFeatures, "links", "player", "commands",
+        .. AudioLink.IsPossible ? SoundFormat.Features : Array.Empty<string>(),
+        .. AudioLink.IsPossible && PcSound.HasMicrophone ? ["microphone"] : Array.Empty<string>(),
+        .. PcCameras.HasAny ? ["camera", "camera_control"] : Array.Empty<string>(),
+        .. BluetoothSpeaker.CanTakeCalls ? ["call_audio"] : Array.Empty<string>(),
         .. PcInput.IsPossible ? ["touchpad"] : Array.Empty<string>(),
         .. AudioLink.IsPossible ? ["system_audio", "speaker"] : Array.Empty<string>(),
         .. PcSound.IsPossible ? ["sound_settings"] : Array.Empty<string>(),
     ];
 
+    /// <summary>A camera or a phone in the Bluetooth settings can come and go.</summary>
+    private static async void LookAround()
+    {
+        var could = BluetoothSpeaker.CanTakeCalls;
+        var hasNewCamera = await PcCameras.LookAsync();
+        await BluetoothSpeaker.RefreshAsync();
+        if (hasNewCamera || could != BluetoothSpeaker.CanTakeCalls) Hub.RefreshFeatures();
+    }
+
+    /// <summary>The user must always be able to see that the room is seen or heard.</summary>
+    private void ShowWatchers()
+    {
+        Window.ShowWatchers(Live.Watchers);
+        if (_tray is not null) _tray.ToolTipText = Live.Watchers.Length > 0 ? Live.Watchers : "EcoLink";
+    }
+
     private static void KeepAwake() => StayAwake.Set(Hub.Transfers.IsBusy || Hub.Sync.IsBusy);
 
     /// <summary>The user of another device opens a web page here.</summary>
-    private static void OnReceived(Device device, FeatureMessage message)
+    private static async void OnReceived(Device device, FeatureMessage message)
     {
+        // The call was given to this PC, which now becomes the headset of the phone.
+        if (message is FeatureMessage.CallInput { V1.Action: "take_over" } && Hub.CanTakeCalls && await BluetoothSpeaker.TakeCallAsync(device) is { } problem)
+        {
+            ((App)Current!)._popups?.ShowProblem("The call could not be taken here", problem);
+        }
         if (message is FeatureMessage.OpenLink(var link) && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https") Desktop.Open(uri.AbsoluteUri);
     }
 
@@ -147,14 +187,6 @@ public sealed partial class App : Application
     {
         if (kind is StreamKind.Screen or StreamKind.Camera) Views.StreamWindow.Show(device, kind, info, id);
         else if (Hub.TakeStream(id) is { } stream) AudioLink.Play(device, kind, stream, info);
-    }
-
-    /// <summary>A device wants to play the sound of this PC.</summary>
-    private static void OnStreamControlled(Device device, StreamKind kind, StreamAction action)
-    {
-        if (kind != StreamKind.SystemAudio) return;
-        if (action is StreamAction.Request) AudioLink.StartSpeaker(device);
-        else if (action is StreamAction.Stop) AudioLink.StopSpeaker(device);
     }
 
     /// <summary>Some desktops do not show such icons. There, a second start brings the window back.</summary>
@@ -182,6 +214,8 @@ public sealed partial class App : Application
         if (_cleaned) return;
         _cleaned = true;
         Views.StreamWindow.CloseAll();
+        if (Hub is not null) Views.CallWindow.CloseNow();
+        Live?.StopAll();
         AudioLink.StopAll();
         _sound?.Dispose();
         _tray?.Dispose();

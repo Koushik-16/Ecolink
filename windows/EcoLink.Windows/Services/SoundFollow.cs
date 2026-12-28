@@ -74,7 +74,7 @@ internal sealed class SoundFollow
             if (!_timer.IsRunning) return;
             if (_target is not null)
             {
-                if (here is not { IsHeadphones: false } || !HasHeadphones(_target) || AudioLink.SilentFor > Silence) End();
+                if (here is not { IsHeadphones: false } || !HasHeadphones(_target) || App.Live.Sound.SilentFor > Silence) End();
                 return;
             }
             var next = App.Hub.Devices.FirstOrDefault(HasHeadphones);

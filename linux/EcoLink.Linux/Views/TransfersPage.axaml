@@ -6,7 +6,10 @@
     xmlns:local="using:EcoLink.Linux.Views">
     <DockPanel MaxWidth="900" Margin="24">
         <WrapPanel Margin="0,0,0,12" DockPanel.Dock="Top" ItemSpacing="8" LineSpacing="8">
-            <TextBlock Margin="0,0,16,0" Classes="title" Text="Transfers" />
+            <StackPanel Margin="0,0,16,0">
+                <TextBlock Classes="title" Text="Transfers" />
+                <TextBlock x:Name="Total" Classes="secondary" IsVisible="False" />
+            </StackPanel>
             <Button Click="OnOpenFolder" Content="Open the folder" />
             <Button Click="OnPauseAll" Content="Pause all" />
             <Button Click="OnResumeAll" Content="Continue all" />

@@ -35,7 +35,7 @@ public sealed partial class DevicePage : Page
     private List<AppCard> _apps = [];
     private bool _allApps;
     private readonly ShownList<AppCard> _shownApps = [];
-    private string _shownControls = "";
+    private readonly ShownList<DeviceControl> _controls = [];
     private bool _hasPhotos;
     /// <summary>Dragging the slider sends one change, when it rests.</summary>
     private readonly DispatcherTimer _volume = new() { Interval = TimeSpan.FromMilliseconds(200) };
@@ -46,6 +46,7 @@ public sealed partial class DevicePage : Page
         InitializeComponent();
         WrapRow.MoveBelow(Header, MainActions, 690);
         AppList.ItemsSource = _shownApps;
+        Controls.ItemsSource = _controls;
         _volume.Tick += (_, _) =>
         {
             _volume.Stop();
@@ -67,6 +68,8 @@ public sealed partial class DevicePage : Page
         AddPermission(DevicePermission.Media, "See and control music, volume and sound output");
         AddPermission(DevicePermission.Control, "Control mouse and keyboard");
         AddPermission(DevicePermission.Commands, "Run the commands from the settings, such as Lock");
+        AddPermission(DevicePermission.Camera, "Use the camera of this PC without asking");
+        AddPermission(DevicePermission.Microphone, "Use the microphone of this PC without asking");
         App.Hub.PermissionChanged += OnPermissionChanged;
         ExplorerSwitch.IsOn = PhoneDrive.IsShown(Device);
         Update();
@@ -111,10 +114,10 @@ public sealed partial class DevicePage : Page
                 ShowSound();
                 ShowSummary();
                 break;
-            case nameof(Device.IsPaused):
+            case nameof(Device.IsPaused) or nameof(Device.IsOnBluetooth):
                 ShowApps();
                 break;
-            case nameof(Device.StatusText) or nameof(Device.BatteryText) or nameof(Device.DetailText):
+            case nameof(Device.StatusText) or nameof(Device.BatteryText) or nameof(Device.DetailText) or nameof(Device.TransferText):
                 ShowSummary();
                 break;
         }
@@ -142,11 +145,8 @@ public sealed partial class DevicePage : Page
             (Device.CanOpenLinks, new("Open a link", "\uE71B", AskForLink)),
             (Device.CanBePinged, new("Ping", "\uE701", _ => App.Hub.Ping(Device))),
         ];
-        var possible = Device.IsConnected ? controls.Where(c => c.Possible).Select(c => c.Control).ToList() : [];
-        var titles = string.Join('|', possible.Select(c => c.Title));
-        // Several changes come together when a device connects.
-        if (titles != _shownControls) Controls.ItemsSource = possible;
-        _shownControls = titles;
+        // Only what differs changes, so nothing moves away under the mouse.
+        _controls.Show(Device.IsConnected ? controls.Where(c => c.Possible).Select(c => c.Control).ToList() : []);
         ShowDetails();
     }
 
@@ -182,6 +182,8 @@ public sealed partial class DevicePage : Page
     private void ShowSummary()
     {
         Summary.Text = string.Join(" · ", new[] { Device.StatusText, Device.BatteryText, Device.NetworkText, Device.DetailText }.Where(t => t.Length > 0));
+        Moving.Text = Device.TransferText;
+        Moving.Visibility = DevicesPage.IfText(Device.TransferText);
     }
 
     private void OnControl(object sender, RoutedEventArgs e) => ((DeviceControl)((FrameworkElement)sender).Tag).Run((FrameworkElement)sender);
@@ -283,6 +285,7 @@ public sealed partial class DevicePage : Page
         {
             { IsPaused: true } => $"You disconnected {Device.Name}. Press Connect to use it again.",
             { IsConnected: false } => $"{Device.Name} is not connected. Open EcoLink on it. Both devices must be on the same network or hotspot and have EcoLink 0.2 or newer.",
+            { IsOnBluetooth: true } => $"{Device.Name} is only connected over Bluetooth. Its apps need Wi-Fi.",
             { CanShowApps: false } => $"To see the apps, open the settings of EcoLink on {Device.Name} and allow opening apps (Android calls it \"Display over other apps\").",
             { Apps: null } => "Loading the apps…",
             _ => $"Click an app to open it on {Device.Name} and mirror it here. Right-click one to pin it.",

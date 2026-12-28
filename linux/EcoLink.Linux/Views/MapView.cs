@@ -34,7 +34,9 @@ public sealed class MapView : Control
 
     public void Show(IReadOnlyList<MapDevice> devices)
     {
+        var isSame = devices.Select(ShapeOf).SequenceEqual(_devices.Select(ShapeOf));
         _devices = devices;
+        if (isSame) return;
         IsVisible = devices.Count > 0;
         Height = devices.Count switch { 1 => 100, > 10 => 420, > 8 => 340, _ => 260 };
         // The slow dots of an idle map need few pictures.
@@ -43,6 +45,9 @@ public sealed class MapView : Control
         Avalonia.Automation.AutomationProperties.SetName(this, string.Join("; ", devices.Select(d => d.Text)));
         InvalidateVisual();
     }
+
+    /// <summary>Everything that is drawn.</summary>
+    private static object ShapeOf(MapDevice device) => (device.Device.Id, device.Device.Label, device.Link, device.Sends, device.Receives, device.Through?.Device.Id, device.X, device.Y, device.Text);
 
     private bool Moves => IsEffectivelyVisible && _devices.Any(d => d.Link != LinkKind.None) && Animates;
 

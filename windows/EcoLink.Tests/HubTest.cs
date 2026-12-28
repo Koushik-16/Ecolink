@@ -19,12 +19,12 @@ public class HubTest : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
-    protected DeviceHub Open(string name, DeviceKind kind, ushort port = 0, string[]? features = null)
+    protected DeviceHub Open(string name, DeviceKind kind, ushort port = 0, string[]? features = null, TimeSpan? patience = null)
     {
         // As in the app: what follows an await goes on in the UI thread.
         SynchronizationContext.SetSynchronizationContext(new UiThread(_ui));
         var options = new DeviceHub.Options(Path.Combine(_root, name), port, "127.0.0.1", Discovery: false, kind, Advertise,
-            Features: features is null ? null : () => features);
+            Features: features is null ? null : () => features, Patience: patience ?? TimeSpan.Zero);
         var hub = new DeviceHub(options, _ui.Add);
         _hubs.Add(hub);
         hub.SetSetting("device_name", name);
@@ -58,13 +58,23 @@ public class HubTest : IDisposable
     }
 
     /// <summary>Plays the UI thread until the condition holds.</summary>
-    protected void WaitUntil(Func<bool> condition, string what)
+    protected void WaitUntil(Func<bool> condition, string what, int seconds = 20)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(20);
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (!condition())
         {
             Assert.True(DateTime.UtcNow < deadline, $"Timed out: {what}");
             if (_ui.TryTake(out var action, 50)) action();
+        }
+    }
+
+    /// <summary>Plays the UI thread for a while.</summary>
+    protected void Pump(TimeSpan time)
+    {
+        var end = DateTime.UtcNow + time;
+        while (end - DateTime.UtcNow is { Ticks: > 0 } left)
+        {
+            if (_ui.TryTake(out var action, left)) action();
         }
     }
 

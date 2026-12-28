@@ -9,7 +9,7 @@ namespace EcoLink.Linux.Views;
 public sealed class ProblemsView : StackPanel
 {
     private Device? _device;
-    private string _shown = "";
+    private readonly List<Problem> _shown = [];
 
     public ProblemsView() => Spacing = 8;
 
@@ -42,13 +42,25 @@ public sealed class ProblemsView : StackPanel
     private void Show()
     {
         var problems = _device is not null ? App.Problems.For(_device) : ForPc ? App.Problems.Items : [];
-        // The same buttons stay, so that nothing jumps away under the mouse.
-        var texts = string.Join('\n', problems.Select(p => $"{p.Title} {p.Details} {string.Join(' ', p.Fixes.Select(f => f.Title))}"));
         IsVisible = problems.Count > 0;
-        if (texts == _shown) return;
-        _shown = texts;
-        Children.Clear();
-        foreach (var problem in problems) Children.Add(CardOf(problem));
+        // What is still true stays as it is, so that nothing jumps away under the mouse.
+        for (var i = _shown.Count - 1; i >= 0; i--)
+        {
+            if (!problems.Any(p => p.IsSame(_shown[i]))) RemoveAt(i);
+        }
+        for (var i = 0; i < problems.Count; i++)
+        {
+            if (i < _shown.Count && problems[i].IsSame(_shown[i])) continue;
+            _shown.Insert(i, problems[i]);
+            Children.Insert(i, CardOf(problems[i]));
+        }
+        while (_shown.Count > problems.Count) RemoveAt(problems.Count);
+    }
+
+    private void RemoveAt(int index)
+    {
+        _shown.RemoveAt(index);
+        Children.RemoveAt(index);
     }
 
     private static Border CardOf(Problem problem)

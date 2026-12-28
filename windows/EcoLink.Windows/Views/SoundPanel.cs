@@ -19,6 +19,18 @@ public sealed partial class SoundPanel : StackPanel
         Spacing = 16;
         Width = 300;
         if (device.CanShareSound) AddRow(StreamKind.SystemAudio, "Play its sound on this PC");
+        Children.Add(_bluetooth);
+        if (device.Features.Contains("speaker"))
+        {
+            _toDevice = new ToggleSwitch { Header = $"Play this PC's sound on {device.Name}", IsOn = App.PlaysOn(device) };
+            _toDevice.Toggled += (_, _) =>
+            {
+                if (_updating || _toDevice.IsOn == App.PlaysOn(device)) return;
+                if (_toDevice.IsOn) App.Live.Sound.Start(device, StreamKind.SystemAudio, null);
+                else App.Live.Sound.Stop(device, StreamKind.SystemAudio);
+            };
+            Children.Add(new StackPanel { Spacing = 4, Children = { _toDevice, _toDeviceStatus } });
+        }
         if (device.CanShareMicrophone) AddRow(StreamKind.Microphone, "Listen to its microphone");
         var mute = new ToggleSwitch { Header = "Mute this PC while its sound plays on a device", IsOn = EchoGuard.MutesThisPc };
         mute.Toggled += (_, _) =>
@@ -26,13 +38,6 @@ public sealed partial class SoundPanel : StackPanel
             EchoGuard.MutesThisPc = mute.IsOn;
             App.GuardAgainstEcho();
         };
-        Children.Add(new TextBlock
-        {
-            Style = (Style)Application.Current.Resources["SecondaryText"],
-            Text = App.PlaysOn(device)
-                ? $"The sound of this PC is playing on {device.Name}."
-                : $"To hear this PC on {device.Name}, start it in EcoLink on the device.",
-        });
         Children.Add(mute);
         Children.Add(Switch("Send this PC's sound to the device that has the headphones", SoundFollow.IsEnabled, on =>
         {
@@ -46,11 +51,16 @@ public sealed partial class SoundPanel : StackPanel
             Headphones.Changed += ShowHeadphones;
             ShowHeadphones();
             AudioLink.Changed += OnChanged;
+            App.Live.Changed += Update;
+            BluetoothSpeaker.Changed += OnBluetooth;
+            _ = BluetoothSpeaker.RefreshAsync();
             Update();
         };
         Unloaded += (_, _) =>
         {
             AudioLink.Changed -= OnChanged;
+            App.Live.Changed -= Update;
+            BluetoothSpeaker.Changed -= OnBluetooth;
             Headphones.Changed -= ShowHeadphones;
         };
     }
@@ -62,6 +72,49 @@ public sealed partial class SoundPanel : StackPanel
         toggle.Toggled += (_, _) => changed(toggle.IsOn);
         return toggle;
     }
+
+    private readonly ToggleSwitch? _toDevice;
+    private readonly TextBlock _toDeviceStatus = new() { Style = (Style)Application.Current.Resources["SecondaryText"], TextWrapping = TextWrapping.Wrap };
+
+    // ---- This PC as a Bluetooth speaker ------------------------------------
+
+    private readonly StackPanel _bluetooth = new() { Spacing = 4 };
+    private string _bluetoothProblem = "";
+    private bool _connects;
+
+    private void OnBluetooth() => DispatcherQueue.TryEnqueue(ShowBluetooth);
+
+    /// <summary>Works without any network, and keeps videos in step with their picture.</summary>
+    private void ShowBluetooth()
+    {
+        _bluetooth.Children.Clear();
+        if (_device.Kind == DeviceKind.Pc) return;
+        var source = BluetoothSpeaker.Of(_device);
+        // Windows only knows the Bluetooth name, which can be a different one.
+        var sources = source is not null ? [source] : BluetoothSpeaker.Sources;
+        if (sources.Count == 0) return;
+        foreach (var item in sources)
+        {
+            var title = source is null ? $"Bluetooth speaker for \"{item.Name}\"" : "Use this PC as its Bluetooth speaker";
+            _bluetooth.Children.Add(Switch(title, BluetoothSpeaker.IsOn(item), async on =>
+            {
+                (_connects, _bluetoothProblem) = (on, "");
+                // Otherwise the same sound would be heard twice.
+                if (on) App.Hub.ControlStream(_device, StreamKind.SystemAudio, new StreamAction.Stop(""));
+                ShowBluetoothStatus();
+                _bluetoothProblem = await BluetoothSpeaker.SetAsync(item, on) ?? "";
+                _connects = false;
+                ShowBluetooth();
+            }));
+        }
+        _bluetooth.Children.Add(_bluetoothStatus);
+        ShowBluetoothStatus();
+    }
+
+    private readonly TextBlock _bluetoothStatus = new() { Style = (Style)Application.Current.Resources["SecondaryText"], TextWrapping = TextWrapping.Wrap };
+
+    private void ShowBluetoothStatus() => _bluetoothStatus.Text = _bluetoothProblem.Length > 0 ? _bluetoothProblem
+        : _connects ? "Connecting…" : "Also without Wi-Fi, and right for videos. For music, the sound over Wi-Fi is better.";
 
     // ---- Bluetooth headphones ----------------------------------------------
 
@@ -124,7 +177,7 @@ public sealed partial class SoundPanel : StackPanel
         {
             if (_updating) return;
             App.Hub.ControlStream(_device, kind, toggle.IsOn
-                ? new StreamAction.Request(new StreamOptions(["audio/raw"], 0, 0, 0, null))
+                ? new StreamAction.Request(SoundFormat.Wanted)
                 : new StreamAction.Stop(""));
             status.Text = toggle.IsOn ? $"Allow it on {_device.Name}." : "";
         };
@@ -141,12 +194,18 @@ public sealed partial class SoundPanel : StackPanel
         foreach (var (kind, toggle, status) in _rows)
         {
             toggle.IsOn = AudioLink.IsPlaying(_device, kind);
+            var format = AudioLink.FormatOf(_device, kind)?.Description is { } quality ? $" {quality}." : "";
             status.Text = (kind, AudioLink.PlaceOf(_device, kind)) switch
             {
                 (_, null) => "",
                 (StreamKind.Microphone, { IsHeadphones: false } place) => $"Plays quietly on {place.Name}. Connect headphones to hear it without echo.",
-                (_, { } place) => $"Plays on {place.Name}.",
+                (_, { } place) => $"Plays on {place.Name}.{format}",
             };
+        }
+        if (_toDevice is not null)
+        {
+            _toDevice.IsOn = App.PlaysOn(_device);
+            _toDeviceStatus.Text = !_toDevice.IsOn ? "" : App.Live.Sound.FormatOf(_device, StreamKind.SystemAudio) is { } sent ? $"{sent.Description}." : "Connecting…";
         }
         _updating = false;
     }

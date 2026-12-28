@@ -7,7 +7,7 @@ namespace EcoLink.Core;
 /// <summary>A file on its way from or to a device, or a finished one.</summary>
 public sealed partial class TransferItem : ObservableObject
 {
-    private readonly Queue<(long Ticks, ulong Bytes)> _samples = new();
+    private readonly SpeedMeter _meter = new();
 
     internal TransferItem(string id, string deviceId, string deviceName, string name, bool outgoing, ulong size)
     {
@@ -63,31 +63,33 @@ public sealed partial class TransferItem : ObservableObject
     public string StatusText => State switch
     {
         TransferState.Waiting => NeedsWiFi ? "Waiting for Wi-Fi: too large for Bluetooth" : $"Waiting for {DeviceName}",
-        TransferState.Running => $"{Format.Size(Transferred)} of {Format.Size(Size)}{SpeedText()}",
+        TransferState.Running => $"{Format.Size(Transferred)} of {Format.Size(Size)}{(SpeedText.Length > 0 ? $" · {SpeedText}" : "")}",
         TransferState.Paused => $"Paused at {Percent:0} %",
         TransferState.Done => Format.Size(Size),
         TransferState.Cancelled => "Cancelled",
         _ => Error is { Length: > 0 } ? $"Failed: {Error}" : "Failed",
     };
 
-    internal void AddSample()
+    /// <summary>Speed and time left. Changes once a second, because faster it could not be read.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    public partial string SpeedText { get; private set; } = "";
+
+    internal double BytesPerSecond { get; private set; }
+    internal bool IsSteady { get; private set; }
+    internal ulong Left => Size > Transferred ? Size - Transferred : 0;
+
+    internal void AddSample(long nowMs)
     {
-        var now = Environment.TickCount64;
-        if (!IsRunning) _samples.Clear();
-        else _samples.Enqueue((now, Transferred));
-        while (_samples.Count > 2 && now - _samples.Peek().Ticks > 3000) _samples.Dequeue();
+        if (IsRunning) _meter.Add(nowMs, Transferred);
+        else Measure(nowMs);
     }
 
-    private string SpeedText()
+    internal void Measure(long nowMs)
     {
-        if (_samples.Count < 2) return "";
-        var (start, bytes) = _samples.Peek();
-        var (end, total) = _samples.Last();
-        if (end - start < 400 || total <= bytes) return "";
-        var perSecond = (total - bytes) * 1000.0 / (end - start);
-        var left = TimeSpan.FromSeconds(Math.Min((Size - Transferred) / perSecond, 359_999));
-        var time = left.TotalSeconds < 1 ? "" : left.TotalHours >= 1 ? $" · {left:h\\:mm\\:ss} left" : $" · {left:m\\:ss} left";
-        return $" · {Format.Size((ulong)perSecond)}/s{time}";
+        if (!IsRunning) _meter.Clear();
+        (BytesPerSecond, IsSteady) = (_meter.At(nowMs), _meter.IsSteady(nowMs));
+        SpeedText = TransferList.TextOf(BytesPerSecond, IsSteady, Left);
     }
 }
 
@@ -116,6 +118,7 @@ public sealed class TransferList
             });
         }
         hub.TransferChanged += OnChanged;
+        _clock = new Timer(_ => hub.Dispatch(Measure));
         hub.Removed += device =>
         {
             foreach (var item in Items.Where(i => i.DeviceId == device.Id && i.IsUnfinished).ToList()) Cancel(item);
@@ -123,6 +126,55 @@ public sealed class TransferList
     }
 
     public ObservableCollection<TransferItem> Items { get; } = [];
+
+    // ---- Speed -------------------------------------------------------------
+
+    /// <summary>Runs only while files are on their way.</summary>
+    private readonly Timer _clock;
+    private bool _isMeasuring;
+
+    /// <summary>All running files together, for example "2 files · 24.1 MB/s · 1:20 left". Empty if there are none.</summary>
+    public string Summary { get; private set; } = "";
+    /// <summary><see cref="Summary"/> is new. Comes once a second while files are on their way.</summary>
+    public event Action? Measured;
+
+    internal static string TextOf(double bytesPerSecond, bool isSteady, double bytesLeft)
+    {
+        var speed = Format.Speed(bytesPerSecond);
+        return speed.Length > 0 && isSteady && bytesLeft > 0 ? $"{speed} · {Format.TimeLeft(bytesLeft / bytesPerSecond)}" : speed;
+    }
+
+    private void Measure()
+    {
+        var now = Environment.TickCount64;
+        var running = Items.Where(i => i.IsRunning).ToList();
+        foreach (var item in Items.Where(i => i.IsRunning || i.SpeedText.Length > 0).ToList()) item.Measure(now);
+        Summary = TextOf(running);
+        foreach (var device in _hub.Devices)
+        {
+            var (sent, received) = (running.Where(i => i.DeviceId == device.Id && i.Outgoing).ToList(), running.Where(i => i.DeviceId == device.Id && !i.Outgoing).ToList());
+            device.TransferText = string.Join('\n', new[]
+            {
+                sent.Count > 0 ? $"Sending {TextOf(sent)}" : "", received.Count > 0 ? $"Receiving {TextOf(received)}" : "",
+            }.Where(t => t.Length > 0));
+        }
+        Run(running.Count > 0);
+        Measured?.Invoke();
+    }
+
+    private static string TextOf(List<TransferItem> running)
+    {
+        if (running.Count == 0) return "";
+        var speed = TextOf(running.Sum(i => i.BytesPerSecond), running.All(i => i.IsSteady), running.Sum(i => (double)i.Left));
+        return $"{(running.Count == 1 ? "1 file" : $"{running.Count} files")}{(speed.Length > 0 ? $" · {speed}" : "")}";
+    }
+
+    private void Run(bool measures)
+    {
+        if (_isMeasuring == measures) return;
+        _isMeasuring = measures;
+        _clock.Change(measures ? 1000 : Timeout.Infinite, measures ? 1000 : Timeout.Infinite);
+    }
     public bool IsBusy => Items.Any(i => i.IsRunning);
     /// <summary>A file was received completely.</summary>
     public event Action<TransferItem>? Received;
@@ -240,7 +292,7 @@ public sealed class TransferList
         if (!item.Outgoing) item.Path = change.Path;
         var finished = item.State != change.State && change.State == TransferState.Done;
         SetState(item, change.State);
-        item.AddSample();
+        item.AddSample(Environment.TickCount64);
         if (!finished) return;
         if (_hub.Find(item.DeviceId) is { } other) _hub.Log(item.Outgoing ? "sent" : "received", other, Format.Size(item.Size));
         if (item.Outgoing) return;
@@ -253,6 +305,8 @@ public sealed class TransferList
         if (item.State == state) return;
         item.State = state;
         Save();
+        // Also hides the speed as soon as nothing runs.
+        Measure();
         Changed?.Invoke();
     }
 

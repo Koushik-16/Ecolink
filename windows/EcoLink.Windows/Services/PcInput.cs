@@ -44,9 +44,11 @@ internal static partial class PcInput
                 break;
             case "button_down":
                 Mouse(LeftDown);
+                _isHeld = true;
                 break;
             case "button_up":
                 Mouse(LeftUp);
+                _isHeld = false;
                 break;
             case "text":
                 Type(input.Text.Length > MaxText ? input.Text[..MaxText] : input.Text);
@@ -58,6 +60,16 @@ internal static partial class PcInput
                 Pen.Draw(input);
                 break;
         }
+    }
+
+    private static bool _isHeld;
+
+    /// <summary>A device that disappears while it drags something must not leave the mouse button pressed.</summary>
+    public static void Release()
+    {
+        if (!_isHeld) return;
+        _isHeld = false;
+        Mouse(LeftUp);
     }
 
     /// <summary>Slow movements are less than a pixel each; nothing of them is lost.</summary>

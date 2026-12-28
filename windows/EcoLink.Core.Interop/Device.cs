@@ -40,7 +40,7 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     public partial string Model { get; private set; } = record.Model;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusText), nameof(BatteryText), nameof(DetailText), nameof(CanReceiveFiles),
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(BatteryText), nameof(DetailText), nameof(StateText), nameof(CanReceiveFiles),
         nameof(CanBrowse), nameof(CanMirror), nameof(CanShareCamera), nameof(CanShareAudio), nameof(CanShareSound),
         nameof(CanShareMicrophone), nameof(CanCallPeople), nameof(CanText), nameof(CanShowApps), nameof(HasNoControls))]
     public partial bool IsConnected { get; private set; }
@@ -49,7 +49,7 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     public partial uint? LatencyMs { get; internal set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(BatteryText), nameof(DetailText), nameof(NetworkText))]
+    [NotifyPropertyChangedFor(nameof(BatteryText), nameof(DetailText), nameof(StateText), nameof(NetworkText))]
     public partial DeviceStatus? Status { get; private set; }
 
     [ObservableProperty]
@@ -65,6 +65,24 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
 
     private DateTime _heard;
 
+    /// <summary>The connection has ended just now. Often it comes back at once, for example with another network.</summary>
+    public bool IsLost { get; private set; }
+
+    /// <summary>How often that has happened: the connection can be back before anybody looks.</summary>
+    internal int Losses { get; private set; }
+
+    private long _lost;
+    internal TimeSpan LostFor => TimeSpan.FromMilliseconds(Environment.TickCount64 - _lost + 20);
+
+    internal void Lose()
+    {
+        IsLost = true;
+        Losses++;
+        _lost = Environment.TickCount64;
+        IsUnsure = true;
+        LatencyMs = null;
+    }
+
     internal void Heard(DateTime now)
     {
         _heard = now;
@@ -74,7 +92,7 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     /// <summary>The times in it are relative to today.</summary>
     internal void Refresh(DateTime now, bool isNewDay)
     {
-        IsUnsure = IsConnected && now - _heard > Silence;
+        IsUnsure = IsConnected && (IsLost || now - _heard > Silence);
         if (isNewDay) OnPropertyChanged(nameof(StatusText));
     }
 
@@ -184,6 +202,10 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     /// <summary>In a call, and not only ringing.</summary>
     public bool IsInCall => Calls?.Calls.Any(c => c.State != "ringing") == true;
 
+    /// <summary>Files on their way from and to the device, with their speed. Empty if there are none.</summary>
+    [ObservableProperty]
+    public partial string TransferText { get; internal set; } = "";
+
     /// <summary>The user disconnected it. It stays paired, but does not connect until the user wants it again.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusText), nameof(ConnectionAction))]
@@ -225,6 +247,9 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
         _ => " (good)",
     };
 
+    /// <summary>Everything about its state in one line, so that a card keeps its height.</summary>
+    public string StateText => string.Join(" · ", new[] { BatteryText, DetailText }.Where(t => t.Length > 0));
+
     /// <summary>Free storage and headphones.</summary>
     public string DetailText
     {
@@ -261,6 +286,7 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
     {
         _offered = features;
         FilterFeatures(off);
+        IsLost = false;
         IsConnected = true;
     }
 
@@ -280,6 +306,7 @@ public sealed partial class Device(PeerRecord record) : ObservableObject
         NowPlaying = null;
         Calls = null;
         IsConnected = false;
+        IsLost = false;
         IsUnsure = false;
     }
 

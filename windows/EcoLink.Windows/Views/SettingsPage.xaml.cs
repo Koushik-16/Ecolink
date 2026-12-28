@@ -22,6 +22,7 @@ public sealed partial class SettingsPage : Page
         SendToSwitch.IsOn = SendTo.IsShown;
         NotificationSwitch.IsOn = PcNotifications.IsOn;
         BatterySwitch.IsOn = WindowsSettings.WarnsOfLowBattery;
+        CallSwitch.IsOn = CallWindow.IsEnabled;
         foreach (var group in FeatureGroups.All) Features.Children.Add(SwitchOf(group));
         AwayDevice.Items.Add(new ComboBoxItem { Content = "Never", Tag = "" });
         foreach (var device in _hub.Devices) AwayDevice.Items.Add(new ComboBoxItem { Content = device.Label, Tag = device.Id });
@@ -84,6 +85,7 @@ public sealed partial class SettingsPage : Page
         NotificationSwitch.IsOn = await PcNotifications.SetAsync(NotificationSwitch.IsOn);
     }
 
+    private void OnCallToggled(object sender, RoutedEventArgs e) => CallWindow.IsEnabled = CallSwitch.IsOn;
     private void OnBatteryToggled(object sender, RoutedEventArgs e) => WindowsSettings.WarnsOfLowBattery = BatterySwitch.IsOn;
 
     private void OnAwayDevice(object sender, SelectionChangedEventArgs e)

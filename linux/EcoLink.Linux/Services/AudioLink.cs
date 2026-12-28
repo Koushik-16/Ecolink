@@ -1,42 +1,40 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using EcoLink.Core;
 
 namespace EcoLink.Linux.Services;
 
-/// <summary>Plays the live sound of a device, and sends what this PC plays. Always 16-bit PCM.</summary>
+/// <summary>Plays the live sound of other devices, each one until it ends.</summary>
 internal static class AudioLink
 {
-    private const int Rate = 48000, Channels = 2;
-    /// <summary>10 ms of sound.</summary>
-    private const int BlockBytes = Rate / 100 * Channels * 2;
-    /// <summary>The sound may wait this long for the speaker, in milliseconds.</summary>
-    private const int PlayDelay = 40;
+    /// <summary>The sound may wait this long for the speaker, in milliseconds. Packets come less evenly over Bluetooth.</summary>
+    private const int Delay = 40, BluetoothDelay = 200;
+    /// <summary>This much later than usual, the PC was busy. Then sound is skipped to stay in step.</summary>
+    private const long MaxLate = 250;
 
     /// <summary>Both belong to the same package as pactl.</summary>
     public static bool IsPossible => Tools.Has("pacat") && Tools.Has("parec");
 
-    private static readonly ConcurrentDictionary<(string Device, StreamKind Kind), Process> Playing = new();
-    private static readonly Dictionary<Device, Process> Speakers = [];
+    private sealed record Sound(Process Player, SoundFormat Format);
+
+    private static readonly ConcurrentDictionary<(string Device, StreamKind Kind), Sound> Playing = new();
 
     /// <summary>A sound started or stopped. Comes on any thread.</summary>
     public static event Action? Changed;
 
     public static bool IsPlaying(Device device, StreamKind kind) => Playing.ContainsKey((device.Id, kind));
-
-    /// <summary>Whether a device plays the sound of this PC now.</summary>
-    public static bool PlaysOn(Device device) => Speakers.ContainsKey(device);
-
-    // ---- Sound of a device -------------------------------------------------
+    public static SoundFormat? FormatOf(Device device, StreamKind kind) => Playing.TryGetValue((device.Id, kind), out var sound) ? sound.Format : null;
 
     public static void Play(Device device, StreamKind kind, MediaReceiver stream, StreamInfo info)
     {
-        var player = info.Codec == "audio/raw" && info.SampleRate is >= 8000 and <= 192_000 && info.Channels is 1 or 2
+        var format = SoundFormat.From(info);
+        var player = format is not null
             ? Tools.Start("pacat",
                 [
-                    "--playback", "--raw", "--format=s16le", $"--rate={info.SampleRate}", $"--channels={info.Channels}", $"--latency-msec={PlayDelay}",
-                    "--client-name=EcoLink", $"--stream-name={device.Name}",
+                    "--playback", "--raw", "--format=float32le", $"--rate={format.Rate}", $"--channels={format.Channels}",
+                    $"--latency-msec={(format.Codec == SoundFormat.Opus ? BluetoothDelay : Delay)}", "--client-name=EcoLink", $"--stream-name={device.Name}",
                 ], writes: true)
             : null;
         if (player is null)
@@ -45,23 +43,47 @@ internal static class AudioLink
             stream.Dispose();
             return;
         }
-        // Its own sound would come back otherwise.
-        if (kind == StreamKind.SystemAudio) StopSpeaker(device);
-        if (Playing.TryGetValue((device.Id, kind), out var old)) Tools.Stop(old);
-        Playing[(device.Id, kind)] = player;
+        // What this PC plays is what it sends: the device would hear itself.
+        App.Live.Sound.Stop(device, StreamKind.SystemAudio);
+        if (Playing.TryGetValue((device.Id, kind), out var old)) Tools.Stop(old.Player);
+        var sound = new Sound(player, format!);
+        Playing[(device.Id, kind)] = sound;
         Changed?.Invoke();
-        new Thread(() => Run(device, kind, stream, player)) { IsBackground = true, Name = "EcoLink sound" }.Start();
+        new Thread(() => Run(device, kind, stream, sound)) { IsBackground = true, Name = "EcoLink sound", Priority = ThreadPriority.AboveNormal }.Start();
     }
 
-    private static void Run(Device device, StreamKind kind, MediaReceiver stream, Process player)
+    /// <summary>Two devices that play each other's sound would howl, and nobody wants to hear their own voice.</summary>
+    public static void StopWhatComesBack()
     {
+        foreach (var device in App.Live.Sound.Listeners(StreamKind.SystemAudio).Where(d => IsPlaying(d, StreamKind.Microphone)))
+        {
+            App.Hub.ControlStream(device, StreamKind.Microphone, new StreamAction.Stop(""));
+            if (Playing.TryGetValue((device.Id, StreamKind.Microphone), out var sound)) Tools.Stop(sound.Player);
+        }
+    }
+
+    private static void Run(Device device, StreamKind kind, MediaReceiver stream, Sound sound)
+    {
+        var clock = Stopwatch.StartNew();
+        // How late a packet is compared to the earliest one.
+        long? usual = null;
+        using var decoder = new SoundDecoder(sound.Format);
+        var ready = Array.Empty<float>();
         try
         {
-            var speaker = player.StandardInput.BaseStream;
+            var speaker = sound.Player.StandardInput.BaseStream;
             while (stream.Next() is { } frame)
             {
-                Scale(frame.Data, Volumes.GetOrAdd((device.Id, kind), _ => GetVolume(device, kind)));
-                speaker.Write(frame.Data);
+                var samples = decoder.Decode(frame.Data);
+                // Nobody hears their own voice from a room where somebody makes a call.
+                if (App.Hub.IsSilenced(device, kind)) continue;
+                var late = clock.ElapsedMilliseconds - frame.TimeUs / 1000;
+                if (usual is null || late < usual) usual = late;
+                if (late - usual > MaxLate) continue;
+                if (ready.Length != samples.Length) ready = new float[samples.Length];
+                var volume = Volumes.GetOrAdd((device.Id, kind), _ => GetVolume(device, kind));
+                Scale(samples, ready, volume);
+                speaker.Write(MemoryMarshal.AsBytes(ready.AsSpan()));
                 speaker.Flush();
             }
         }
@@ -71,12 +93,12 @@ internal static class AudioLink
         }
         finally
         {
-            Tools.Stop(player);
+            Tools.Stop(sound.Player);
             stream.Stop();
             stream.Dispose();
             // A newer stream may already have taken the place.
-            Playing.TryRemove(new((device.Id, kind), player));
-            player.Dispose();
+            Playing.TryRemove(new((device.Id, kind), sound));
+            sound.Player.Dispose();
             Changed?.Invoke();
         }
     }
@@ -93,93 +115,15 @@ internal static class AudioLink
         App.Hub.SetSetting(VolumeSetting(device, kind), volume.ToString(CultureInfo.InvariantCulture));
     }
 
-    internal static void Scale(byte[] sound, float volume)
+    internal static void Scale(ReadOnlySpan<float> sound, Span<float> result, float volume)
     {
-        if (volume >= 1) return;
-        foreach (ref var sample in System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(sound.AsSpan())) sample = (short)(sample * volume);
+        for (var i = 0; i < sound.Length; i++) result[i] = sound[i] * volume;
     }
 
     private static string VolumeSetting(Device device, StreamKind kind) => $"volume.{kind}.{device.Id}".ToLowerInvariant();
 
-    // ---- Sound of this PC --------------------------------------------------
-
-    /// <summary>A device wants to play what this PC plays.</summary>
-    public static async void StartSpeaker(Device device)
-    {
-        StopSpeaker(device);
-        // Two devices that play each other's sound would howl.
-        if (IsPlaying(device, StreamKind.SystemAudio)) App.Hub.ControlStream(device, StreamKind.SystemAudio, new StreamAction.Stop(""));
-        if (!IsPossible)
-        {
-            App.Hub.ControlStream(device, StreamKind.SystemAudio, new StreamAction.Stop("This PC cannot share its sound."));
-            return;
-        }
-        MediaSender sender;
-        try
-        {
-            sender = await App.Hub.OpenStreamAsync(device, StreamKind.SystemAudio, new StreamInfo("audio/raw", 0, 0, Rate, Channels, 0));
-        }
-        catch (CoreException)
-        {
-            // The device left meanwhile.
-            return;
-        }
-        var recorder = Tools.Start("parec",
-            ["--record", "--raw", "--device=@DEFAULT_MONITOR@", "--format=s16le", $"--rate={Rate}", $"--channels={Channels}", "--latency-msec=20", "--client-name=EcoLink"], reads: true);
-        if (recorder is null)
-        {
-            sender.Stop();
-            return;
-        }
-        // The device may have asked twice.
-        StopSpeaker(device);
-        Speakers[device] = recorder;
-        Changed?.Invoke();
-        new Thread(() => Record(device, sender, recorder)) { IsBackground = true, Name = "EcoLink speaker" }.Start();
-    }
-
-    private static void Record(Device device, MediaSender sender, Process recorder)
-    {
-        var sound = recorder.StandardOutput.BaseStream;
-        long samples = 0;
-        try
-        {
-            while (true)
-            {
-                var block = new byte[BlockBytes];
-                sound.ReadExactly(block);
-                var time = samples * 1_000_000 / Rate;
-                samples += BlockBytes / (Channels * 2);
-                // The sound must not get into a phone call.
-                if (!device.IsInCall && sender.Send(new MediaFrame(block, time, true)) == SendOutcome.Closed) break;
-            }
-        }
-        catch (IOException)
-        {
-            // It was stopped, or the sound server was restarted.
-        }
-        finally
-        {
-            sender.Stop();
-            Tools.Stop(recorder);
-            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                if (Speakers.TryGetValue(device, out var current) && current == recorder) Speakers.Remove(device);
-                Changed?.Invoke();
-            });
-        }
-    }
-
-    public static void StopSpeaker(Device device)
-    {
-        if (!Speakers.Remove(device, out var recorder)) return;
-        Tools.Stop(recorder);
-        Changed?.Invoke();
-    }
-
     public static void StopAll()
     {
-        foreach (var process in Speakers.Values.Concat(Playing.Values)) Tools.Stop(process);
-        Speakers.Clear();
+        foreach (var sound in Playing.Values) Tools.Stop(sound.Player);
     }
 }

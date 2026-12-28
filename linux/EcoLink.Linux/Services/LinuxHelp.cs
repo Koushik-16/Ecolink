@@ -7,7 +7,7 @@ internal sealed class LinuxHelp : SystemHelp
 {
     private static readonly (string Program, string Package, string Use)[] Wanted =
     [
-        ("ffmpeg", "ffmpeg", "show the screen and camera of other devices"),
+        ("ffmpeg", "ffmpeg", "show the screen and camera of other devices, or share the camera of this PC"),
         ("pactl", "pulseaudio-utils", "share sound and change the volume"),
         ("xdg-open", "xdg-utils", "open files and links"),
     ];

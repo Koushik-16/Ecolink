@@ -14,6 +14,15 @@ public enum DevicePermission
     Control,
     /// <summary>Off until the user allows it.</summary>
     Commands,
+    /// <summary>The camera of this PC. Without it, the user is asked every time.</summary>
+    Camera,
+    /// <summary>The microphone of this PC. Without it, the user is asked every time.</summary>
+    Microphone,
+}
+
+public enum PermissionAnswer
+{
+    No, Once, Always,
 }
 
 /// <summary>
@@ -51,7 +60,14 @@ public sealed class DeviceHub : IDisposable
         Func<byte[], IDisposable?>? Advertise = null,
         string? DownloadFolder = null,
         Func<IEnumerable<string>>? Features = null,
-        string Model = "Windows PC");
+        string Model = "Windows PC",
+        TimeSpan? Patience = null);
+
+    /// <summary>
+    /// A phone that changes the network or wakes up is often back within a moment. Until then its page and its buttons
+    /// stay, instead of disappearing and coming back.
+    /// </summary>
+    private static readonly TimeSpan UsualPatience = TimeSpan.FromSeconds(4);
 
     /// <summary>Opens the database. Can take a few seconds the first time, while the TPM makes a key.</summary>
     public DeviceHub(Options options, Action<Action> dispatch)
@@ -91,7 +107,11 @@ public sealed class DeviceHub : IDisposable
     /// <summary>A device sent a live stream; get its frames with <see cref="TakeStream"/>.</summary>
     public event Action<Device, StreamInfo, StreamKind, ulong>? StreamStarted;
     public event Action<ulong>? StreamEnded;
-    private readonly Dictionary<ulong, Device> _incoming = [];
+    private readonly Dictionary<ulong, (Device Device, StreamKind Kind)> _incoming = [];
+
+    /// <summary>Whether a live stream of this kind comes from the device now.</summary>
+    public bool Receives(Device device, StreamKind kind) => _incoming.ContainsValue((device, kind));
+
     /// <summary>A device asks for a stream from this PC, or explains why it does not send one.</summary>
     public event Action<Device, StreamKind, StreamAction>? StreamControlled;
     /// <summary>The calls of a phone changed.</summary>
@@ -325,7 +345,7 @@ public sealed class DeviceHub : IDisposable
                 break;
             case "calls":
                 (device.Calls, device.PhoneBook) = (null, null);
-                CallsChanged?.Invoke(device);
+                OnCallsChanged(device);
                 break;
             case "apps":
                 device.Apps = null;
@@ -424,6 +444,49 @@ public sealed class DeviceHub : IDisposable
         foreach (var call in book.RecentCalls.Where(c => c.Kind == "missed" && c.AtMs > known).DistinctBy(c => c.Number)) CallMissed?.Invoke(phone, call);
     }
 
+    private CallNames NamesFor(Device phone) =>
+        new([phone.PhoneBook, .. Devices.Where(d => d != phone).Select(d => d.PhoneBook)], CallBook.People);
+
+    private volatile bool _isSomebodyInCall;
+
+    private void OnCallsChanged(Device phone)
+    {
+        _isSomebodyInCall = Devices.Any(d => d.IsInCall);
+        CallsChanged?.Invoke(phone);
+    }
+
+    /// <summary>
+    /// Whether live sound must be silent now, in both directions. During a call, a microphone would play the voices of
+    /// everybody in the room on the other devices, and the sound of the phone in the call would come out twice.
+    /// Can be called on any thread.
+    /// </summary>
+    public bool IsSilenced(Device device, StreamKind kind) => kind == StreamKind.Microphone ? _isSomebodyInCall : device.IsInCall;
+
+    /// <summary>
+    /// Who can take over a call of the phone with its own speaker and microphone. Neither Android nor Windows lets a
+    /// program do that; Linux does.
+    /// </summary>
+    public IEnumerable<Device> CallTakers(Device phone) => Devices.Where(d => d != phone && d.IsConnected && d.Features.Contains("call_audio"));
+
+    /// <summary>Whether this computer itself can be speaker and microphone of a call.</summary>
+    public bool CanTakeCalls => Offers("call_audio");
+
+    /// <summary>What to know about the sound of a call. Empty if there is nothing to say.</summary>
+    public string CallSoundNote(Device phone)
+    {
+        if (phone.Calls is not { Calls.Length: > 0 } calls || !phone.IsInCall) return "";
+        var isHere = calls.TakenBy.Length > 0 && calls.TakenBy.Equals(DeviceId, StringComparison.OrdinalIgnoreCase);
+        if (calls.TakenBy.Length > 0 && !isHere && !calls.TakenBy.Equals(phone.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"The call was taken on {Find(calls.TakenBy)?.Name ?? "another device"}.";
+        }
+        if (isHere && !CanTakeCalls)
+        {
+            return $"You speak and hear through the loudspeaker of {phone.Name}: phones and Windows do not let other programs carry the sound of a call. With \"Transfer call\" it goes to a headset.";
+        }
+        return "";
+    }
+
     /// <summary>A phone puts its own other call on hold. For calls on several phones, this does it.</summary>
     public void Call(Device phone, string action, string callId = "", string value = "")
     {
@@ -433,11 +496,11 @@ public sealed class DeviceHub : IDisposable
             {
                 foreach (var call in other.Calls!.Calls.Where(c => c is { State: "active", CanHold: true }))
                 {
-                    Send(other, new FeatureMessage.CallInput(new CallInput("hold", call.Id, "")));
+                    Send(other, new FeatureMessage.CallInput(new CallInput("hold", call.Id, "", "")));
                 }
             }
         }
-        Send(phone, new FeatureMessage.CallInput(new CallInput(action, callId, value)));
+        Send(phone, new FeatureMessage.CallInput(new CallInput(action, callId, value, "")));
     }
 
     /// <summary>Uses a Bluetooth stream to a paired device. Null if EcoLink is not ready. Can be called on any thread.</summary>
@@ -566,7 +629,7 @@ public sealed class DeviceHub : IDisposable
     {
         "on" => true,
         "off" => false,
-        _ => permission is not (DevicePermission.Control or DevicePermission.Commands),
+        _ => permission is not (DevicePermission.Control or DevicePermission.Commands or DevicePermission.Camera or DevicePermission.Microphone),
     };
 
     /// <summary>
@@ -582,6 +645,55 @@ public sealed class DeviceHub : IDisposable
         var setting = PermissionSetting(device, permission);
         if (GetSetting(setting) is null && _asked.Add(setting)) PermissionWanted?.Invoke(device, permission);
         return false;
+    }
+
+    private static readonly TimeSpan AnswerTime = TimeSpan.FromMinutes(1);
+    private readonly Dictionary<(Device, DevicePermission), TaskCompletionSource<bool>> _questions = [];
+
+    /// <summary>The question is answered or too old: hide it.</summary>
+    public event Action<Device, DevicePermission>? PermissionAnswered;
+
+    /// <summary>
+    /// For what the user has to know each time, because somebody could see or hear them. No answer means no.
+    /// </summary>
+    public async Task<bool> AskAsync(Device device, DevicePermission permission)
+    {
+        if (IsAllowed(device, permission)) return true;
+        var key = (device, permission);
+        // The device asked again while the question is still open.
+        if (!_questions.TryGetValue(key, out var question))
+        {
+            _questions[key] = question = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            PermissionWanted?.Invoke(device, permission);
+        }
+        await Task.WhenAny(question.Task, Task.Delay(AnswerTime));
+        if (_questions.GetValueOrDefault(key) == question) Answer(device, permission, PermissionAnswer.No);
+        return question.Task is { IsCompletedSuccessfully: true, Result: true };
+    }
+
+    public static (string Title, string Text) QuestionOf(Device device, DevicePermission permission) => permission switch
+    {
+        DevicePermission.Control => ($"Let {device.Name} control mouse and keyboard?", "Then it can do everything you can do here."),
+        DevicePermission.Camera => ($"Let {device.Name} use the camera of this PC?", "It sees the picture, and can take photos and videos with sound."),
+        DevicePermission.Microphone => ($"Let {device.Name} use the microphone of this PC?", "It hears what is said in this room."),
+        _ => ($"Let {device.Name} run commands on this PC?", "Only those listed in the settings of EcoLink."),
+    };
+
+    internal bool IsAsking(Device device, DevicePermission permission) => _questions.ContainsKey((device, permission));
+
+    /// <summary>The device does not want it any more.</summary>
+    internal void Withdraw(Device device, DevicePermission permission)
+    {
+        if (IsAsking(device, permission)) Answer(device, permission, PermissionAnswer.No);
+    }
+
+    /// <summary>What the user of this PC said to <see cref="PermissionWanted"/>.</summary>
+    public void Answer(Device device, DevicePermission permission, PermissionAnswer answer)
+    {
+        var isAskedEachTime = permission is DevicePermission.Camera or DevicePermission.Microphone;
+        if (!isAskedEachTime || answer == PermissionAnswer.Always) SetAllowed(device, permission, answer != PermissionAnswer.No);
+        if (_questions.Remove((device, permission), out var question)) question.TrySetResult(answer != PermissionAnswer.No);
+        PermissionAnswered?.Invoke(device, permission);
     }
 
     internal bool Offers(string feature) => OwnFeatures.Contains(feature);
@@ -680,7 +792,7 @@ public sealed class DeviceHub : IDisposable
                 DeviceConnected?.Invoke(device);
                 break;
             case NodeEvent.SessionDown(var id, _) when Find(id) is { } device:
-                MarkOffline(device);
+                Lose(device);
                 break;
             case NodeEvent.Latency(var id, var ms) when Find(id) is { IsConnected: true } device:
                 device.Heard(DateTime.Now);
@@ -707,14 +819,14 @@ public sealed class DeviceHub : IDisposable
             case NodeEvent.StreamStarted(var id, var stream, var kind, var info):
                 if (Find(id) is { } source && Uses(FeatureGroups.Of(kind)) && StreamStarted is { } started)
                 {
-                    _incoming[stream] = source;
+                    _incoming[stream] = (source, kind);
                     source.SendsStream = true;
                     started(source, info, kind, stream);
                 }
                 else TakeStream(stream)?.Stop();
                 break;
             case NodeEvent.StreamEnded(_, var stream, _):
-                if (_incoming.Remove(stream, out var sender)) sender.SendsStream = _incoming.ContainsValue(sender);
+                if (_incoming.Remove(stream, out var sender)) sender.Device.SendsStream = _incoming.Values.Any(s => s.Device == sender.Device);
                 StreamEnded?.Invoke(stream);
                 break;
             case NodeEvent.StreamControl(var id, var kind, var action) when Find(id) is { } device && (Uses(FeatureGroups.Of(kind)) || action is StreamAction.Stop):
@@ -736,8 +848,8 @@ public sealed class DeviceHub : IDisposable
                 device.NowPlaying = playing;
                 break;
             case FeatureMessage.Calls(var calls):
-                device.Calls = calls;
-                CallsChanged?.Invoke(device);
+                device.Calls = NamesFor(device).In(calls);
+                OnCallsChanged(device);
                 break;
             case FeatureMessage.SettingInput(SettingInput { Setting: "headphones", Value: "connect" or "release" } input):
                 HeadphonesWanted?.Invoke(device, input.Value == "connect");
@@ -747,6 +859,13 @@ public sealed class DeviceHub : IDisposable
                 break;
             case FeatureMessage.PhoneBook(var book):
                 device.PhoneBook = book;
+                device.PhoneBook = book = NamesFor(device).In(book);
+                // It can arrive while the phone rings.
+                foreach (var phone in Devices.Where(d => d.Calls is { Calls.Length: > 0 }))
+                {
+                    phone.Calls = NamesFor(phone).In(phone.Calls!);
+                    CallsChanged?.Invoke(phone);
+                }
                 FindMissedCalls(device, book);
                 break;
             case FeatureMessage.PointerInput(var input):
@@ -781,17 +900,37 @@ public sealed class DeviceHub : IDisposable
         if (isNewDay) DayChanged?.Invoke();
     }
 
+    internal void Dispatch(Action action) => _dispatch(action);
+
+    private async void Lose(Device device)
+    {
+        var patience = _options.Patience ?? UsualPatience;
+        if (device.IsPaused || patience <= TimeSpan.Zero)
+        {
+            MarkOffline(device);
+            return;
+        }
+        var node = _node;
+        device.Lose();
+        await Task.Delay(patience).ConfigureAwait(false);
+        _dispatch(() =>
+        {
+            // It can have come back and gone again: then the last loss counts.
+            if (device.IsLost && _node == node && Devices.Contains(device) && device.LostFor >= patience) MarkOffline(device);
+        });
+    }
+
     private void MarkOffline(Device device)
     {
         device.LastSeen = DateTimeOffset.UtcNow;
         var hadCalls = device.Calls is { Calls.Length: > 0 };
         device.SetOffline();
-        foreach (var (stream, _) in _incoming.Where(s => s.Value == device).ToList()) _incoming.Remove(stream);
+        foreach (var (stream, _) in _incoming.Where(s => s.Value.Device == device).ToList()) _incoming.Remove(stream);
         device.SendsStream = false;
         Transfers.Check(device);
         _asked.RemoveWhere(s => s.EndsWith(device.Id.ToLowerInvariant()));
         Sync.OnOffline(device);
-        if (hadCalls) CallsChanged?.Invoke(device);
+        if (hadCalls) OnCallsChanged(device);
         SetSetting(LastSeenSetting(device.Id),
             device.LastSeen.Value.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
         Log("disconnected", device);

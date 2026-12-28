@@ -7,15 +7,36 @@ namespace EcoLink.Linux.Views;
 
 public sealed partial class TransfersPage : PageView
 {
+    private readonly ShownList<TransferItem> _items = [];
+
     public TransfersPage()
     {
         InitializeComponent();
-        List.ItemsSource = Hub.Transfers.Items;
+        List.ItemsSource = _items;
     }
 
-    protected override void Start() => Hub.Transfers.Items.CollectionChanged += OnChanged;
-    protected override void Stop() => Hub.Transfers.Items.CollectionChanged -= OnChanged;
-    protected override void Update() => Empty.IsVisible = Hub.Transfers.Items.Count == 0;
+    protected override void Start()
+    {
+        Hub.Transfers.Items.CollectionChanged += OnChanged;
+        Hub.Transfers.Measured += ShowTotal;
+    }
+
+    protected override void Stop()
+    {
+        Hub.Transfers.Items.CollectionChanged -= OnChanged;
+        Hub.Transfers.Measured -= ShowTotal;
+    }
+
+    protected override void Update()
+    {
+        // Many files that come at once change the list only once.
+        _items.Show(Hub.Transfers.Items);
+        Empty.IsVisible = _items.Count == 0;
+        ShowTotal();
+    }
+
+    private void ShowTotal() => (Total.Text, Total.IsVisible) = (Hub.Transfers.Summary, Hub.Transfers.Summary.Length > 0);
+
     private void OnChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => UpdateSoon();
 
     private static TransferItem ItemOf(object? sender) => (TransferItem)((Control)sender!).DataContext!;

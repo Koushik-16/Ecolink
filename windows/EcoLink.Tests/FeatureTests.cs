@@ -240,7 +240,7 @@ public sealed class FeatureTests : HubTest
             stream = id;
         };
         pc.StreamEnded += id => ended |= id == stream;
-        pc.ControlStream(pc.Devices[0], StreamKind.Screen, new StreamAction.Request(new StreamOptions(["video/avc"], 1920, 60, 0, null)));
+        pc.ControlStream(pc.Devices[0], StreamKind.Screen, new StreamAction.Request(new StreamOptions(["video/avc"], 1920, 60, 0, null, 0)));
         WaitUntil(() => stream is not null, "stream");
         Assert.True(ConnectionMap.Build(pc)[0].Receives);
         using var receiver = pc.TakeStream(stream!.Value)!;
@@ -453,7 +453,7 @@ public sealed class FeatureTests : HubTest
         first.Received += (_, m) => { if (m is FeatureMessage.CallInput(var input)) inputs.Add(("first", input)); };
         second.Received += (_, m) => { if (m is FeatureMessage.CallInput(var input)) inputs.Add(("second", input)); };
         static void Tell(DeviceHub phone, CallInfo call) =>
-            phone.Send(phone.Devices.First(d => d.Name == "Desk"), new FeatureMessage.Calls(new CallsInfo([call], false, [], true)));
+            phone.Send(phone.Devices.First(d => d.Name == "Desk"), new FeatureMessage.Calls(new CallsInfo([call], false, [], true, "")));
 
         Tell(first, new CallInfo("a", "5550100", "Anna", "active", 1, true, false, []));
         Tell(second, new CallInfo("b", "5550101", "Ben", "ringing", 0, false, false, []));
@@ -463,7 +463,7 @@ public sealed class FeatureTests : HubTest
 
         pc.Call(two, "answer", "b");
         WaitUntil(() => inputs.Count == 2, "answered and held");
-        Assert.Contains(("first", new CallInput("hold", "a", "")), inputs);
-        Assert.Contains(("second", new CallInput("answer", "b", "")), inputs);
+        Assert.Contains(("first", new CallInput("hold", "a", "", "")), inputs);
+        Assert.Contains(("second", new CallInput("answer", "b", "", "")), inputs);
     }
 }

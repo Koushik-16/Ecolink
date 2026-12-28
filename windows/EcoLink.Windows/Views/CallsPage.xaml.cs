@@ -16,6 +16,9 @@ public sealed record KeypadKey(string Tone, string Letters);
 public sealed partial class CallCard(CallInfo call, bool canText, bool hasActions) : ObservableObject
 {
     public CallInfo Call { get; } = call;
+    /// <summary>An array in it makes two equal calls different for the compiler.</summary>
+    public bool IsSame(CallCard other) => Call with { Members = [] } == other.Call with { Members = [] } && Call.Members.SequenceEqual(other.Call.Members)
+        && (CanReply, CanSilence) == (other.CanReply, other.CanSilence);
     public string Title => Call.Name.Length > 0 ? Call.Name : Call.Number.Length > 0 ? Call.Number : "Unknown number";
     public string Detail => Call.State switch
     {

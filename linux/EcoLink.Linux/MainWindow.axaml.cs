@@ -129,6 +129,10 @@ public sealed partial class MainWindow : Window
         if (!_navigating && Navigation.SelectedItem is PageItem page) Open(page.Id);
     }
 
+    public void ShowWatchers(string text) => (WatchedText.Text, Watched.IsVisible) = (text, text.Length > 0);
+
+    private void OnStopWatchers(object? sender, RoutedEventArgs e) => App.Live.StopWatchers();
+
     // ---- Dialogs -----------------------------------------------------------
 
     private Action? _closed;

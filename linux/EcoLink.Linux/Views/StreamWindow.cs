@@ -20,14 +20,22 @@ internal sealed class PictureView : Control
     private readonly WriteableBitmap?[] _pictures = new WriteableBitmap?[3];
     private readonly Lock _lock = new();
     private int _shown = -1, _next;
+    /// <summary>The last picture stays until the new video starts, otherwise the window would flash.</summary>
+    private WriteableBitmap? _before;
     private bool _posted;
 
     public PixelSize Picture { get; private set; }
+    internal bool IsShowing => _shown >= 0;
 
     public void Start(int width, int height)
     {
         lock (_lock)
         {
+            if (_shown >= 0)
+            {
+                _before?.Dispose();
+                (_before, _pictures[_shown]) = (_pictures[_shown], null);
+            }
             foreach (var picture in _pictures) picture?.Dispose();
             for (var i = 0; i < _pictures.Length; i++) _pictures[i] = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
             (_shown, _next, Picture) = (-1, 0, new PixelSize(width, height));
@@ -52,6 +60,8 @@ internal sealed class PictureView : Control
             lock (_lock)
             {
                 _posted = false;
+                _before?.Dispose();
+                _before = null;
                 _shown = _next;
                 _next = (_next + 1) % _pictures.Length;
             }
@@ -60,21 +70,21 @@ internal sealed class PictureView : Control
     }
 
     /// <summary>Where the picture is, without the black border.</summary>
-    public Rect Place
+    public Rect Place => PlaceOf(Picture);
+
+    private Rect PlaceOf(PixelSize picture)
     {
-        get
-        {
-            if (Picture.Width == 0) return default;
-            var scale = Math.Min(Bounds.Width / Picture.Width, Bounds.Height / Picture.Height);
-            var size = new Size(Picture.Width * scale, Picture.Height * scale);
-            return new Rect(new Point((Bounds.Width - size.Width) / 2, (Bounds.Height - size.Height) / 2), size);
-        }
+        if (picture.Width == 0) return default;
+        var scale = Math.Min(Bounds.Width / picture.Width, Bounds.Height / picture.Height);
+        var size = new Size(picture.Width * scale, picture.Height * scale);
+        return new Rect(new Point((Bounds.Width - size.Width) / 2, (Bounds.Height - size.Height) / 2), size);
     }
 
     public override void Render(DrawingContext context)
     {
         context.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
         if (_shown >= 0 && _pictures[_shown] is { } picture) context.DrawImage(picture, new Rect(picture.Size), Place);
+        else if (_before is { } before) context.DrawImage(before, new Rect(before.Size), PlaceOf(before.PixelSize));
     }
 
     public void Save(string file)
@@ -88,7 +98,9 @@ public sealed class StreamWindow : Window
 {
     private static readonly Dictionary<(Device, StreamKind), StreamWindow> Windows = [];
     /// <summary>The device opens a new stream when it is turned.</summary>
-    private static readonly TimeSpan RestartTime = TimeSpan.FromSeconds(3), LongPress = TimeSpan.FromMilliseconds(500);
+    private static readonly TimeSpan RestartTime = TimeSpan.FromSeconds(5), NoteTime = TimeSpan.FromSeconds(5), MarkTime = TimeSpan.FromSeconds(1.5);
+    /// <summary>After a loss of the connection. The device is usually back much earlier.</summary>
+    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(2);
 
     private static readonly (string Name, string Title, uint Default, (uint Value, string Text)[] Choices)[] Qualities =
     [
@@ -105,11 +117,27 @@ public sealed class StreamWindow : Window
     private readonly ProgressBar _busy = new() { IsIndeterminate = true };
     private readonly WrapPanel _bar = new() { HorizontalAlignment = HorizontalAlignment.Center, ItemSpacing = 4 };
     private readonly DispatcherTimer _ended = new() { Interval = RestartTime };
-    private CameraOptions _camera = new(false, 1, false);
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly RemotePointer _pointer;
+    private readonly CameraControl? _camera;
+    private readonly CameraBar? _cameraBar;
+    private readonly Button _retry;
+    private readonly TextBlock _noteText = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap };
+    private readonly Border _note;
+    private readonly Border _mark = new()
+    {
+        Width = 64, Height = 64, BorderBrush = Brushes.Gold, BorderThickness = new(2), CornerRadius = new(32), IsVisible = false, IsHitTestVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+    };
     private VideoLink? _video;
     private ulong? _stream;
-    private bool _closed, _sized, _soundStarted;
-    private (Point Start, Point Last, DateTime Time)? _press;
+    private bool _closed, _soundStarted;
+    private double _shape;
+    private DateTime _lost, _noteEnd, _markEnd;
+    private CameraState? _told;
+
+    internal static IReadOnlyCollection<StreamWindow> All => Windows.Values;
+    internal bool HasPicture => _view.IsShowing;
 
     private bool CanControl => _kind == StreamKind.Screen && _device.Features.Contains("input");
 
@@ -119,16 +147,37 @@ public sealed class StreamWindow : Window
         (Width, Height, MinWidth, MinHeight) = (420, 800, 240, 240);
         Icon = App.Window.Icon;
         Background = Brushes.Black;
-        _waiting = new StackPanel { MaxWidth = 320, Margin = new(24), Spacing = 16, VerticalAlignment = VerticalAlignment.Center, Children = { _busy, _text } };
+        _pointer = new RemotePointer(App.Hub, device);
+        _retry = Ui.Button("Try again", Ask);
+        (_retry.HorizontalAlignment, _retry.IsVisible) = (HorizontalAlignment.Center, false);
+        _waiting = new StackPanel { MaxWidth = 320, Margin = new(24), Spacing = 16, VerticalAlignment = VerticalAlignment.Center, Children = { _busy, _text, _retry } };
+        _note = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), CornerRadius = new(8), Padding = new(12, 8), Margin = new(12), IsVisible = false, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Child = _noteText,
+        };
+        if (kind == StreamKind.Camera)
+        {
+            _camera = new CameraControl(App.Hub, device);
+            _cameraBar = new CameraBar(_camera, ShowNote);
+            _camera.Changed += ShowCamera;
+        }
+        _clock.Tick += (_, _) => OnClock();
         BuildBar();
         var bar = new Border { Child = _bar, [!Border.BackgroundProperty] = this.GetResourceObservable("PageBrush").ToBinding(), Padding = new(4) };
         DockPanel.SetDock(bar, Dock.Bottom);
-        Content = new DockPanel { Children = { bar, new Panel { Children = { _view, _waiting } } } };
+        Content = new DockPanel { Children = { bar, new Panel { Children = { _view, _mark, _waiting, _note } } } };
         _view.PointerPressed += OnPressed;
         _view.PointerMoved += (_, e) =>
         {
-            if (_press is { } press && ToPicture(e.GetPosition(_view)) is { } point) _press = press with { Last = point };
+            if (!_pointer.IsDown) return;
+            // Every position since the last event, so that a fast movement keeps its curve.
+            foreach (var point in e.GetIntermediatePoints(_view))
+            {
+                if (ToPicture(point.Position, inside: true) is { } at) _pointer.Move(at.X, at.Y);
+            }
         };
+        _view.PointerCaptureLost += (_, _) => _pointer.Up();
         _view.PointerReleased += OnReleased;
         _view.PointerWheelChanged += OnWheel;
         _view.TextInput += (_, e) =>
@@ -136,7 +185,7 @@ public sealed class StreamWindow : Window
             if (e.Text is { Length: > 0 } text) Control("text", text: text);
         };
         KeyDown += OnKey;
-        _ended.Tick += (_, _) => Close();
+        _ended.Tick += (_, _) => OnNothingCame();
         App.Hub.StreamEnded += OnStreamEnded;
         App.Hub.StreamControlled += OnControlled;
         device.PropertyChanged += OnDeviceChanged;
@@ -149,9 +198,9 @@ public sealed class StreamWindow : Window
     {
         var window = For(device, kind);
         window.Title = app is null ? $"{device.Name} – {(kind == StreamKind.Screen ? "screen" : "camera")}" : $"{app} – {device.Name}";
+        if (window._stream is null) window.Ask();
         window.Show();
         window.Activate();
-        if (window._stream is null) window.Ask();
     }
 
     /// <summary>A stream started, asked for or not.</summary>
@@ -159,9 +208,9 @@ public sealed class StreamWindow : Window
     {
         if (App.Hub.TakeStream(id) is not { } stream) return;
         var window = For(device, kind);
-        window.Title ??= device.Name;
-        window.Show();
         window.Start(stream, info, id);
+        // A picture that only starts again, for example after turning the device, must not take the keyboard away.
+        if (!window.IsVisible) window.Show();
     }
 
     public static void CloseAll()
@@ -182,17 +231,24 @@ public sealed class StreamWindow : Window
             ShowMessage("To show videos, EcoLink needs the program ffmpeg. The Devices page helps you to install it.");
             return;
         }
-        _text.Text = _kind == StreamKind.Screen ? $"Allow screen sharing on {_device.Name}." : $"Allow the camera on {_device.Name}.";
-        _busy.IsVisible = _waiting.IsVisible = true;
+        ShowWaiting(_kind == StreamKind.Screen ? $"Allow screen sharing on {_device.Name}." : $"Allow the camera on {_device.Name}.");
         Request();
     }
 
+    private void ShowWaiting(string text)
+    {
+        _text.Text = text;
+        _retry.IsVisible = false;
+        _busy.IsVisible = _waiting.IsVisible = true;
+    }
+
     private void Request() => App.Hub.ControlStream(_device, _kind, new StreamAction.Request(new StreamOptions(
-        VideoLink.InOrder(App.Hub.GetSetting(QualitySetting("codec"))), Quality("size"), Quality("fps"), Quality("kbps"), _kind == StreamKind.Camera ? _camera : null)));
+        VideoLink.InOrder(App.Hub.GetSetting(QualitySetting("codec"))), Quality("size"), Quality("fps"), Quality("kbps"), _camera?.Options, 0)));
 
     private void Start(MediaReceiver stream, StreamInfo info, ulong id)
     {
         _ended.Stop();
+        _lost = default;
         StopPlaying();
         var (width, height) = VideoLink.SizeOf(info);
         _view.Start(Math.Max(width, 2), Math.Max(height, 2));
@@ -205,14 +261,15 @@ public sealed class StreamWindow : Window
             return;
         }
         _stream = id;
-        FitWindow(width, height);
+        FitWindow(Math.Max(width, 2), Math.Max(height, 2));
         _waiting.IsVisible = false;
-        _view.Focus();
+        if (IsActive) _view.Focus();
         if (_kind == StreamKind.Screen && PlaysSound) StartSound();
     }
 
     private void StopPlaying()
     {
+        _pointer.Up();
         _video?.Dispose();
         (_video, _stream) = (null, null);
     }
@@ -222,7 +279,7 @@ public sealed class StreamWindow : Window
         if (_closed) return;
         _text.Text = text;
         _busy.IsVisible = false;
-        _waiting.IsVisible = true;
+        _retry.IsVisible = _waiting.IsVisible = true;
     }
 
     private void OnStreamEnded(ulong id)
@@ -232,10 +289,33 @@ public sealed class StreamWindow : Window
         _ended.Start();
     }
 
+    /// <summary>The picture ended without a word. After a loss of the connection it is asked for again.</summary>
+    private void OnNothingCame()
+    {
+        _ended.Stop();
+        if (_lost == default) _lost = DateTime.UtcNow;
+        if (_device is { IsConnected: true, IsLost: false })
+        {
+            ShowWaiting($"The picture was interrupted. Allow it on {_device.Name} again if it asks.");
+            Request();
+            return;
+        }
+        if (DateTime.UtcNow - _lost > MaxWait)
+        {
+            StopPlaying();
+            ShowMessage($"The connection to {_device.Name} was lost.");
+            return;
+        }
+        ShowWaiting($"The connection to {_device.Name} was lost. The picture goes on when it is back.");
+        _ended.Start();
+    }
+
     private void OnControlled(Device device, StreamKind kind, StreamAction action)
     {
         if (device != _device || kind != _kind || action is not StreamAction.Stop(var reason)) return;
+        _ended.Stop();
         StopPlaying();
+        _camera?.Ended();
         ShowMessage(reason switch { "declined" => $"Sharing was declined on {_device.Name}.", "" => $"{_device.Name} stopped sharing.", _ => reason });
     }
 
@@ -247,7 +327,10 @@ public sealed class StreamWindow : Window
     private void OnClosed()
     {
         _closed = true;
+        _pointer.Up();
         _ended.Stop();
+        _clock.Stop();
+        _camera?.Close();
         Windows.Remove((_device, _kind));
         App.Hub.StreamEnded -= OnStreamEnded;
         App.Hub.StreamControlled -= OnControlled;
@@ -257,15 +340,22 @@ public sealed class StreamWindow : Window
         StopPlaying();
     }
 
-    /// <summary>Gives the window the shape of the picture, as large as fits well on the screen.</summary>
+    /// <summary>
+    /// Gives the window the shape of the picture, at first as large as fits well on the screen. Later only when the
+    /// shape changes, and with about the same size: the user may have chosen another one.
+    /// </summary>
     private void FitWindow(int width, int height)
     {
         if (WindowState != WindowState.Normal || Screens.ScreenFromWindow(this) is not { } screen) return;
-        var (roomX, roomY) = (screen.WorkingArea.Width / screen.Scaling * 0.7, screen.WorkingArea.Height / screen.Scaling * 0.85 - 48);
-        var scale = Math.Min(roomX / width, roomY / height);
+        var isFirst = _shape == 0;
+        var shape = (double)width / height;
+        if (!isFirst && Math.Abs(Math.Log(shape / _shape)) < 0.05) return;
+        _shape = shape;
+        var (roomX, roomY) = (screen.WorkingArea.Width / screen.Scaling, screen.WorkingArea.Height / screen.Scaling);
+        var scale = isFirst ? Math.Min(roomX * 0.7 / width, (roomY * 0.85 - 48) / height)
+            : Math.Min(Math.Sqrt(Width * Math.Max(Height - 48, 1) / ((double)width * height)), Math.Min(roomX * 0.95 / width, (roomY * 0.95 - 48) / height));
         (Width, Height) = (width * scale, height * scale + 48);
-        if (_sized) return;
-        _sized = true;
+        if (!isFirst) return;
         Position = new PixelPoint(screen.WorkingArea.X + (int)(screen.WorkingArea.Width - Width * screen.Scaling) / 2, screen.WorkingArea.Y + (int)(screen.WorkingArea.Height - Height * screen.Scaling) / 2);
     }
 
@@ -294,15 +384,12 @@ public sealed class StreamWindow : Window
         }
         if (_kind == StreamKind.Camera)
         {
-            Add("Switch the camera", "Sync", _ => Adjust(_camera with { Front = !_camera.Front, Torch = false }));
-            Add("Light", "Star", _ => Adjust(_camera with { Torch = !_camera.Torch }));
-            var zoom = new Slider { Minimum = 1, Maximum = 8, Value = _camera.Zoom, Width = 100, Focusable = false };
-            ToolTip.SetTip(zoom, "Zoom");
-            zoom.ValueChanged += (_, e) => Adjust(_camera with { Zoom = (float)e.NewValue });
-            _bar.Children.Add(zoom);
+            // It may still belong to the bar before a change of the device.
+            (_cameraBar!.Parent as Panel)?.Children.Remove(_cameraBar);
+            _bar.Children.Add(_cameraBar);
         }
         if (_device.CanShareAudio) Add("Sound", "Speaker", at => new Flyout { Content = new SoundPanel(_device) }.ShowAt(at));
-        Add("Save a picture", "Camera", _ => SavePicture());
+        Add("Save a picture", "Picture", _ => SavePicture());
         Add("Quality", "Settings", at => QualityMenu().ShowAt(at));
         Add("Always on top", "Open", _ => Topmost = !Topmost);
         Add("Full screen (F11)", "FullScreen", _ => ToggleFullScreen());
@@ -354,7 +441,7 @@ public sealed class StreamWindow : Window
     {
         if (_soundStarted || !_device.CanShareSound || !AudioLink.IsPossible || AudioLink.IsPlaying(_device, StreamKind.SystemAudio)) return;
         _soundStarted = true;
-        App.Hub.ControlStream(_device, StreamKind.SystemAudio, new StreamAction.Request(new StreamOptions(["audio/raw"], 0, 0, 0, null)));
+        App.Hub.ControlStream(_device, StreamKind.SystemAudio, new StreamAction.Request(SoundFormat.Wanted));
     }
 
     /// <summary>Sound that the user started somewhere else goes on.</summary>
@@ -365,19 +452,47 @@ public sealed class StreamWindow : Window
         App.Hub.ControlStream(_device, StreamKind.SystemAudio, new StreamAction.Stop(""));
     }
 
-    private void Adjust(CameraOptions camera)
+    // ---- Camera and notes --------------------------------------------------
+
+    private void ShowCamera()
     {
-        _camera = camera;
-        if (_stream is not null) App.Hub.ControlStream(_device, _kind, new StreamAction.Camera(camera));
+        if (_camera is not { } camera || _closed) return;
+        _cameraBar!.Update();
+        if (camera.State is { Problem.Length: > 0 } state && !ReferenceEquals(state, _told)) ShowNote(state.Problem);
+        _told = camera.State;
+        if (camera.IsRecording) _clock.Start();
+    }
+
+    private void ShowNote(string text)
+    {
+        (_noteText.Text, _note.IsVisible, _noteEnd) = (text, true, DateTime.UtcNow + NoteTime);
+        _clock.Start();
+    }
+
+    private void OnClock()
+    {
+        var now = DateTime.UtcNow;
+        _cameraBar?.Tick();
+        if (now >= _noteEnd) _note.IsVisible = false;
+        if (now >= _markEnd) _mark.IsVisible = false;
+        if (_camera is not { IsRecording: true } && now >= _noteEnd && now >= _markEnd) _clock.Stop();
     }
 
     private void SavePicture()
     {
         if (_stream is null) return;
         var name = string.Join("_", $"{_device.Name} {DateTime.Now:yyyy-MM-dd HH-mm-ss}.png".Split(Path.GetInvalidFileNameChars()));
-        var file = Path.Combine(Directory.CreateDirectory(Path.Combine(Desktop.Pictures, "EcoLink")).FullName, name);
-        _view.Save(file);
-        Desktop.ShowInFolder(file);
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(Desktop.Pictures, "EcoLink")).FullName;
+            _view.Save(Path.Combine(folder, name));
+            ShowNote($"Saved in {folder}");
+            Desktop.ShowInFolder(Path.Combine(folder, name));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            ShowNote($"The picture was not saved. {e.Message}");
+        }
     }
 
     private void ToggleFullScreen()
@@ -389,11 +504,13 @@ public sealed class StreamWindow : Window
     // ---- Remote control ----------------------------------------------------
 
     /// <summary>Position in the picture, 0 to 1. Null in the black border.</summary>
-    private Point? ToPicture(Point point)
+    /// <param name="inside">The nearest place in the picture instead, for a movement that leaves it.</param>
+    private Point? ToPicture(Point point, bool inside = false)
     {
         var place = _view.Place;
         if (place.Width <= 0) return null;
         var (x, y) = ((point.X - place.X) / place.Width, (point.Y - place.Y) / place.Height);
+        if (inside) return new Point(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1));
         return x is >= 0 and <= 1 && y is >= 0 and <= 1 ? new Point(x, y) : null;
     }
 
@@ -402,28 +519,31 @@ public sealed class StreamWindow : Window
         _view.Focus();
         var point = e.GetCurrentPoint(_view);
         if (point.Properties.IsRightButtonPressed) Control("back");
-        else if (CanControl && ToPicture(point.Position) is { } start)
+        else if (_camera is { CanCapture: true } camera && ToPicture(point.Position) is { } spot)
         {
-            _press = (start, start, DateTime.UtcNow);
+            camera.Focus(new CameraPoint((float)spot.X, (float)spot.Y));
+            _mark.Margin = new(point.Position.X - _mark.Width / 2, point.Position.Y - _mark.Height / 2, 0, 0);
+            _mark.IsVisible = true;
+            _markEnd = DateTime.UtcNow + MarkTime;
+            _clock.Start();
+        }
+        else if (CanControl && _stream is not null && ToPicture(point.Position) is { } start)
+        {
+            _pointer.Down(start.X, start.Y);
             e.Pointer.Capture(_view);
         }
     }
 
     private void OnReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (_press is not { } press) return;
-        _press = null;
+        _pointer.Up();
         e.Pointer.Capture(null);
-        var time = DateTime.UtcNow - press.Time;
-        var moved = Math.Max(Math.Abs(press.Last.X - press.Start.X), Math.Abs(press.Last.Y - press.Start.Y)) > 0.015;
-        if (moved) Control("swipe", press.Start, press.Last, time);
-        else Control(time >= LongPress ? "long_press" : "tap", press.Start);
     }
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
     {
-        if (ToPicture(e.GetPosition(_view)) is not { } at) return;
-        Control("scroll", at, new Point(at.X, Math.Clamp(at.Y + e.Delta.Y * 0.2, 0, 1)), TimeSpan.FromMilliseconds(120));
+        if (!CanControl || _stream is null || ToPicture(e.GetPosition(_view)) is not { } at) return;
+        _pointer.Wheel(at.X, at.Y, e.Delta.Y);
         e.Handled = true;
     }
 
@@ -452,10 +572,8 @@ public sealed class StreamWindow : Window
         e.Handled = true;
     }
 
-    private void Control(string action, Point at = default, Point to = default, TimeSpan time = default, string text = "")
+    private void Control(string action, string text = "")
     {
-        if (!CanControl || _stream is null) return;
-        App.Hub.Send(_device, new FeatureMessage.PointerInput(new PointerInput(action, (float)at.X, (float)at.Y, (float)to.X, (float)to.Y,
-            (uint)Math.Clamp(time.TotalMilliseconds, 0, 5000), text, 0)));
+        if (CanControl && _stream is not null) _pointer.Send(action, text: text);
     }
 }

@@ -17,8 +17,14 @@ internal sealed class PcSound : IDisposable
     private bool _disposed;
 
     internal sealed record Output([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("description")] string Description,
-        [property: JsonPropertyName("mute")] bool Mute, [property: JsonPropertyName("volume")] Dictionary<string, Volume>? Volume);
+        [property: JsonPropertyName("mute")] bool Mute, [property: JsonPropertyName("volume")] Dictionary<string, Volume>? Volume,
+        [property: JsonPropertyName("sample_specification")] string? Samples = null);
     internal sealed record Volume([property: JsonPropertyName("value_percent")] string Percent);
+
+    /// <summary>In which the sound server mixes everything, in Hz.</summary>
+    public static int Rate { get; private set; } = SoundFormat.UsualRate;
+
+    public static bool HasMicrophone { get; private set; }
 
     public PcSound(DeviceHub hub)
     {
@@ -27,6 +33,7 @@ internal sealed class PcSound : IDisposable
         {
             _soon.Stop();
             await ReportAsync();
+            if (await LookForMicrophoneAsync()) _hub.RefreshFeatures();
         };
         if (!IsPossible) return;
         _soon.Start();
@@ -42,7 +49,7 @@ internal sealed class PcSound : IDisposable
             if (events is null) return;
             while (events.StandardOutput.ReadLine() is { } line)
             {
-                if (line.Contains("sink #") || line.Contains("server") || line.Contains("card #")) Dispatcher.UIThread.Post(_soon.Start);
+                if (line.Contains("sink #") || line.Contains("source #") || line.Contains("server") || line.Contains("card #")) Dispatcher.UIThread.Post(_soon.Start);
             }
             // The sound server was restarted.
             Thread.Sleep(3000);
@@ -54,8 +61,21 @@ internal sealed class PcSound : IDisposable
         var usual = (await Tools.AskAsync("pactl", "get-default-sink"))?.Trim() ?? "";
         var outputs = Read(await Tools.AskAsync("pactl", "-f", "json", "list", "sinks") ?? "[]");
         var current = outputs.FirstOrDefault(o => o.Name == usual);
+        Rate = RateOf(current);
         _hub.SetSound(PercentOf(current), current?.Mute == true, [.. outputs.Select(o => new SoundOutput(o.Name, o.Description, o.Name == usual))]);
     }
+
+    /// <summary>Without a microphone, the source is what the PC plays.</summary>
+    public static async Task<bool> LookForMicrophoneAsync()
+    {
+        var had = HasMicrophone;
+        HasMicrophone = (await Tools.AskAsync("pactl", "get-default-source"))?.Trim() is { Length: > 0 } source && source != "@DEFAULT_SOURCE@" && !source.EndsWith(".monitor") && source != "auto_null";
+        return HasMicrophone != had;
+    }
+
+    /// <summary>For example "float32le 2ch 96000Hz".</summary>
+    internal static int RateOf(Output? output) =>
+        output?.Samples?.Split(' ').FirstOrDefault(p => p.EndsWith("Hz")) is { } text && int.TryParse(text[..^2], out var rate) ? rate : SoundFormat.UsualRate;
 
     internal static List<Output> Read(string json)
     {

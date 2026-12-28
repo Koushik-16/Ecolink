@@ -123,7 +123,7 @@ public sealed class CallBookTests : HubTest
         {
             // Then the phone app sends it.
             WaitUntil(() => received.Count == 1, "wish");
-            Assert.Equal(new FeatureMessage.CallInput(new CallInput("reject_text", "a", "Later!")), received[0]);
+            Assert.Equal(new FeatureMessage.CallInput(new CallInput("reject_text", "a", "Later!", "")), received[0]);
             return;
         }
         Assert.Contains(received, m => m is FeatureMessage.CallInput(CallInput { Action: "reject", CallId: "a" }));

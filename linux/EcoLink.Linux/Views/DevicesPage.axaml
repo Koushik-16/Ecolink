@@ -23,7 +23,8 @@
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Classes="strong" Text="{Binding Label}" TextWrapping="Wrap" />
                                             <TextBlock Classes="secondary" Text="{Binding StatusText}" />
-                                            <TextBlock Classes="secondary" IsVisible="{Binding DetailText, Converter={x:Static local:Ui.HasText}}" Text="{Binding DetailText}" />
+                                            <TextBlock Classes="secondary" IsVisible="{Binding IsConnected}" Text="{Binding DetailText}" />
+                                            <TextBlock IsVisible="{Binding TransferText, Converter={x:Static local:Ui.HasText}}" Text="{Binding TransferText}" />
                                         </StackPanel>
                                         <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{Binding BatteryText}" />
                                     </Grid>
