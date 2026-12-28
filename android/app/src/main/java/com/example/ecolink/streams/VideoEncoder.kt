@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.MediaFrame
 import com.example.ecolink.core.MediaSender
 import com.example.ecolink.core.SendOutcome
@@ -100,6 +101,9 @@ class VideoEncoder(
     bitrate: Int,
     private val handler: Handler,
     private var sender: MediaSender,
+    private val target: StreamTarget,
+    /** Opens the same stream once more after the connection was lost. */
+    private val reopen: () -> MediaSender,
     private val onEnded: () -> Unit,
 ) {
     private val mime = chosen.mime
@@ -109,6 +113,12 @@ class VideoEncoder(
     private var lastKeyRequest = 0L
     private var released = false
 
+    /** Another encoder has taken over. Its receiver has closed this one's stream, which is not the end. */
+    private var retired = false
+
+    /** Until when to wait for a lost connection; 0 while there is one. */
+    private var waitUntil = 0L
+
     val surface: Surface
 
     private val callback = object : MediaCodec.Callback() {
@@ -117,6 +127,7 @@ class VideoEncoder(
 
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
             if (released) return
+            if (retired) return codec.releaseOutputBuffer(index, false)
             val data = ByteArray(info.size)
             codec.getOutputBuffer(index)?.let {
                 it.position(info.offset)
@@ -124,12 +135,12 @@ class VideoEncoder(
             }
             codec.releaseOutputBuffer(index, false)
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) configuration = data
-            else if (data.isNotEmpty()) send(data, info)
+            else if (data.isNotEmpty() && waitUntil == 0L) send(data, info)
         }
 
         override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) {
             Log.w(TAG, "The encoder failed", error)
-            onEnded()
+            if (!retired) onEnded()
         }
     }
 
@@ -163,13 +174,34 @@ class VideoEncoder(
     }
 
     /** Continues on another stream, starting with a key frame. */
-    fun switchTo(new: MediaSender) = handler.post {
+    fun switchTo(new: MediaSender) = handler.post { continueOn(new) }
+
+    private fun continueOn(new: MediaSender) {
         sender.stop()
         sender = new
+        waitUntil = 0
         requestKeyFrame(force = true)
     }
 
+    /** The user has allowed this once. A short loss of the connection must not mean to ask again. */
+    private fun reconnect() {
+        if (released || retired || waitUntil == 0L) return
+        if (!target.mayComeBack || SystemClock.elapsedRealtime() > waitUntil) return onEnded()
+        try {
+            continueOn(reopen())
+        } catch (_: CoreException) {
+            handler.postDelayed(::reconnect, RETRY_MS)
+        }
+    }
+
     fun requestKeyFrame() = handler.post { requestKeyFrame(force = false) }
+
+    /** Sends nothing more. The camera may still draw until [release]. */
+    fun retire() = handler.post {
+        if (retired || released) return@post
+        retired = true
+        sender.stop()
+    }
 
     fun release() {
         handler.post {
@@ -195,8 +227,10 @@ class VideoEncoder(
                 requestKeyFrame(force = false)
                 control.onDropped()
             }
-            SendOutcome.CLOSED -> {
-                onEnded()
+            SendOutcome.CLOSED, SendOutcome.WAY_CHANGED -> {
+                waitUntil = SystemClock.elapsedRealtime() + KEEP_MS
+                // Whether the connection is gone, or the other user has closed the picture, is known then.
+                handler.postDelayed(::reconnect, RETRY_MS)
                 false
             }
         }
@@ -222,5 +256,7 @@ class VideoEncoder(
     private companion object {
         const val TAG = "VideoEncoder"
         const val KEY_INTERVAL_MS = 300
+        const val RETRY_MS = 500L
+        const val KEEP_MS = 60_000L
     }
 }

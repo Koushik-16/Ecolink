@@ -28,6 +28,18 @@ class LinkStateTest {
     }
 
     @Test
+    fun `the screen does not change while a lost connection may come back`() {
+        val down = connected.after(NodeEvent.SessionDown("id-desk", DisconnectReason.LOST))
+        val shown = down.steady(connected, setOf("id-desk")).devices.single()
+        assertTrue(shown.isConnected && shown.isQuiet)
+        assertEquals(connected.devices.single().features, shown.features)
+        assertEquals(down, down.steady(connected, emptySet()))
+        // It was not shown as connected before either.
+        assertEquals(down, down.steady(paired, setOf("id-desk")))
+        assertEquals(connected, connected.steady(connected, setOf("id-desk")))
+    }
+
+    @Test
     fun `new details keep the connection`() {
         val renamed = connected.after(NodeEvent.PeerUpdated(desk.copy(name = "Office")))
         assertEquals("Office", renamed.devices.single().peer.name)

@@ -32,12 +32,15 @@ import com.example.ecolink.link.Feature
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkState
 import com.example.ecolink.link.backgroundScope
+import com.example.ecolink.notifications.NotificationCenter
 import com.example.ecolink.ui.setup.isGranted
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,7 +49,26 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-val NO_CALLS = CallsInfo(emptyList(), false, emptyList(), false)
+val NO_CALLS = CallsInfo(emptyList(), false, emptyList(), false, "")
+
+/** Somebody talks or is being called, so it does not only ring. */
+val CallsInfo.isTalking: Boolean get() = calls.any { it.state != "ringing" }
+
+fun callInput(action: String, callId: String = "", value: String = "", deviceId: String = "") =
+    CallInput(action, callId, value, deviceId)
+
+/** What Android reports about a call without the phone app role. Null means that the number is not known. */
+fun basicCall(isRinging: Boolean, number: String?, before: CallInfo?, now: Long): CallInfo {
+    val since = when {
+        isRinging -> 0
+        before?.state == "active" -> before.connectedAtMs
+        else -> now
+    }
+    // Android reports each change twice, with and without the number, and in no certain order.
+    val known = number?.ifEmpty { null } ?: before?.number.orEmpty()
+    val name = if (known == before?.number) before.name else ""
+    return CallInfo("call", known, name, if (isRinging) "ringing" else "active", since, false, false, emptyList())
+}
 
 /**
  * Phone calls of this device and of connected phones. With the phone app role,
@@ -59,6 +81,7 @@ class CallCenter @Inject constructor(
     private val link: LinkManager,
     private val book: PhoneBook,
     private val log: ActivityLog,
+    private val notifications: NotificationCenter,
     private val alert: RemoteCallAlert,
     private val permissionAlert: CallPermissionAlert,
 ) : Feature {
@@ -101,6 +124,15 @@ class CallCenter @Inject constructor(
     /** What was dialled last and when. Without the phone app role, Android does not tell the number. */
     @Volatile
     private var dialled = "" to 0L
+
+    /** The device where the call was answered; see `CallsInfo.taken_by` in the protocol. */
+    @Volatile
+    private var taker = ""
+
+    private val ownId: String get() = link.current?.deviceId().orEmpty()
+
+    /** How many windows show calls now. The floating card is not needed then. */
+    val openScreens = MutableStateFlow(0)
 
     /** The device that is connecting as a headset to take over the call, and since when. */
     @Volatile
@@ -195,11 +227,11 @@ class CallCenter @Inject constructor(
                     when (message.v1.action) {
                         ASK -> askForPermission(event.deviceId)
                         "take" -> moveTo(event.deviceId)
-                        else -> run(message.v1)
+                        else -> run(message.v1, from = event.deviceId)
                     }
                 is FeatureMessage.Calls -> {
-                    _others.update { it + (event.deviceId to message.v1) }
-                    alert.show(event.deviceId, nameOfDevice(event.deviceId), message.v1)
+                    // The names need the contacts, which would hold up everything else here.
+                    scope.launch { showOther(event.deviceId, message.v1) }
                 }
                 is FeatureMessage.PhoneBook -> _books.update { it + (event.deviceId to message.v1) }
                 else -> Unit
@@ -212,7 +244,8 @@ class CallCenter @Inject constructor(
         scope.launch {
             if (deviceId !in targets()) return@launch
             sendBook(deviceId)
-            if (own.value.calls.isNotEmpty()) link.send(deviceId, FeatureMessage.Calls(own.value))
+            // Also that there is none: it may have ended while the device was away.
+            if (hasPhone) link.send(deviceId, FeatureMessage.Calls(own.value))
         }
     }
 
@@ -221,20 +254,40 @@ class CallCenter @Inject constructor(
     }
 
     private fun forget(deviceId: String) {
-        _others.update { it - deviceId }
         _books.update { it - deviceId }
-        alert.show(deviceId, "", NO_CALLS)
+        scope.launch {
+            _others.update { it - deviceId }
+            alert.show(deviceId, "", NO_CALLS)
+        }
+    }
+
+    private fun showOther(deviceId: String, calls: CallsInfo) {
+        val named = calls.copy(calls = calls.calls.map { call ->
+            if (call.name.isNotEmpty() || call.number.isEmpty()) call else call.copy(name = nameAnywhere(call.number))
+        })
+        _others.update { it + (deviceId to named) }
+        alert.show(deviceId, nameOfDevice(deviceId), named)
+    }
+
+    /** From the contacts here, or from those of any connected phone. */
+    private fun nameAnywhere(number: String): String = book.nameOf(number).ifEmpty {
+        val key = numberKey(number)
+        books.value.values.asSequence().flatMap { it.contacts }
+            .find { contact -> contact.numbers.any { numberKey(it) == key } }?.name.orEmpty()
     }
 
     private fun nameOfDevice(id: String) = link.state.value.devices.find { it.peer.deviceId == id }?.label.orEmpty()
 
     /** Connected devices that can take over a call as a headset: id to name. */
-    val takers = link.state.map { state ->
+    val takers = link.shown.map { state ->
         state.devices.filter { CALL_AUDIO in it.features }.associate { it.peer.deviceId to it.label }
     }
 
+    /** What the paired devices are called, by id. */
+    val names = link.shown.map { state -> state.devices.associate { it.peer.deviceId to it.label } }
+
     /** Connected phones that make calls for a device that cannot do it itself: id to name. */
-    val phones = link.state.map(::phonesIn)
+    val phones = link.shown.map(::phonesIn)
 
     private fun phonesIn(state: LinkState) =
         state.devices.filter { it.isConnected && "calls" in it.features }.associate { it.peer.deviceId to it.label }
@@ -253,7 +306,7 @@ class CallCenter @Inject constructor(
         set(id) = preferences.edit { putString(LAST_PHONE, id) }
 
     /** Asks the user of another device to allow calls. */
-    fun askToAllow(deviceId: String) = send(deviceId, CallInput(ASK, "", ""))
+    fun askToAllow(deviceId: String) = send(deviceId, callInput(ASK))
 
     private fun askForPermission(deviceId: String) {
         if (!hasPhone || canCall) return
@@ -264,8 +317,8 @@ class CallCenter @Inject constructor(
     /** Controls a call on another device. */
     fun send(deviceId: String, input: CallInput) = link.send(deviceId, FeatureMessage.CallInput(input))
 
-    /** Controls a call on this device. */
-    fun run(input: CallInput) {
+    /** Controls a call on this device. [from] is the device that wants it. */
+    fun run(input: CallInput, from: String = ownId) {
         if (input.action == "dial") {
             dial(input.value, input.callId)
             return
@@ -281,6 +334,18 @@ class CallCenter @Inject constructor(
         }
         val full = service
         if (full != null) full.run(input) else basicInput(input.action)
+        if (input.action == "answer") answered(input.deviceId.ifEmpty { from })
+    }
+
+    /** The one who answers wants to talk there. */
+    private fun answered(deviceId: String) {
+        taker = deviceId
+        if (deviceId != ownId) moveTo(deviceId)
+    }
+
+    private fun setTaker(deviceId: String) {
+        taker = deviceId
+        update(own.value)
     }
 
     /**
@@ -288,15 +353,43 @@ class CallCenter @Inject constructor(
      * apps, so the device has to be connected as a Bluetooth headset, which a PC can do.
      */
     private fun moveTo(deviceId: String) {
+        if (deviceId == ownId) {
+            setTaker(deviceId)
+            if (!route("earpiece")) route("speaker") // A tablet has no earpiece.
+            return
+        }
         val device = link.state.value.devices.find { it.peer.deviceId == deviceId } ?: return
         val route = routeTo(device.peer.name, own.value.routes)
         if (route != null) {
-            service?.run(CallInput("route", "", route.id))
+            setTaker(deviceId)
+            service?.run(callInput("route", value = route.id))
             return
         }
-        if (CALL_AUDIO !in device.features) return
+        setTaker(deviceId)
+        if (CALL_AUDIO !in device.features) {
+            // Android gives no app the sound of a call. The one who has answered can at least talk from there.
+            speakerWhenActive = true
+            useSpeaker(own.value)
+            return
+        }
         movingTo = device.peer.name to SystemClock.elapsedRealtime()
-        send(deviceId, CallInput("take_over", "", ""))
+        send(deviceId, callInput("take_over"))
+    }
+
+    @Volatile
+    private var speakerWhenActive = false
+
+    /** Only the phone app can do this. */
+    private fun useSpeaker(calls: CallsInfo) {
+        if (!speakerWhenActive || calls.calls.none { it.state == "active" }) return
+        // A headset is what its user wants.
+        if (calls.routes.any { it.active && it.kind != "earpiece" } || route("speaker", calls)) speakerWhenActive = false
+    }
+
+    private fun route(kind: String, calls: CallsInfo = own.value): Boolean {
+        val route = calls.routes.find { it.kind == kind } ?: return false
+        service?.run(callInput("route", value = route.id))
+        return true
     }
 
     /** SIM cards to choose from, when the user has not set one for all calls. */
@@ -337,15 +430,23 @@ class CallCenter @Inject constructor(
     }
 
     /** New state of this device's calls. */
-    fun update(calls: CallsInfo) {
+    fun update(new: CallsInfo) {
+        if (new.calls.isEmpty()) {
+            taker = ""
+            speakerWhenActive = false
+        } else if (taker.isEmpty() && new.isTalking) {
+            taker = ownId // Answered or dialled on the phone itself.
+        }
+        val calls = new.copy(takenBy = taker)
         val before = _own.value
         if (calls == before) return
         _own.value = calls
+        useSpeaker(calls)
         val (name, at) = movingTo
         if (name.isNotEmpty() && SystemClock.elapsedRealtime() - at < MOVE_MS) {
             routeTo(name, calls.routes)?.let {
                 movingTo = "" to 0
-                service?.run(CallInput("route", "", it.id))
+                service?.run(callInput("route", value = it.id))
             }
         }
         scope.launch {
@@ -394,26 +495,43 @@ class CallCenter @Inject constructor(
 
     private fun basicState(intent: Intent) {
         val number = @Suppress("DEPRECATION") intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
-        val previous = own.value.calls.firstOrNull()
-        val state = when (intent.getStringExtra(TelephonyManager.EXTRA_STATE)) {
-            TelephonyManager.EXTRA_STATE_RINGING -> "ringing"
-            TelephonyManager.EXTRA_STATE_OFFHOOK -> "active"
-            else -> return update(NO_CALLS)
+        val isRinging = when (intent.getStringExtra(TelephonyManager.EXTRA_STATE)) {
+            TelephonyManager.EXTRA_STATE_RINGING -> true
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> false
+            else -> null
         }
-        val since = when {
-            state != "active" -> 0
-            previous?.state == "active" -> previous.connectedAtMs
-            else -> System.currentTimeMillis()
-        }
+        val at = SystemClock.elapsedRealtime()
+        // One after the other: what came before must be known when the next one is looked at.
         scope.launch {
-            val (lastNumber, at) = dialled
-            val justDialled = lastNumber.takeIf {
-                state == "active" && SystemClock.elapsedRealtime() - at < DIAL_MS
+            waitingForNumber?.cancel()
+            if (isRinging == null) {
+                update(NO_CALLS)
+                return@launch
             }
-            val known = number ?: previous?.number ?: justDialled.orEmpty()
-            val call = CallInfo("call", known, book.nameOf(known), state, since, canHold = false, canMerge = false, members = emptyList())
-            update(CallsInfo(listOf(call), muted = false, routes = emptyList(), fullControl = false))
+            val (lastNumber, dialledAt) = dialled
+            val justDialled = lastNumber.takeIf { !isRinging && at - dialledAt < DIAL_MS }
+            val before = own.value.calls.firstOrNull()
+            val call = basicCall(isRinging, number?.ifEmpty { null } ?: before?.number?.ifEmpty { null } ?: justDialled, before, System.currentTimeMillis())
+            if (call.number.isNotEmpty() || !isRinging) return@launch showBasic(call)
+            // The number follows in a moment, if Android gives it to EcoLink at all.
+            waitingForNumber = scope.launch {
+                delay(NUMBER_MS)
+                showBasic(call)
+                // The phone app writes who it is on its own notification.
+                repeat(5) {
+                    val title = notifications.callerTitle()
+                    if (title.isNotEmpty()) return@launch showBasic(call.copy(name = title))
+                    delay(NUMBER_MS)
+                }
+            }
         }
+    }
+
+    private var waitingForNumber: Job? = null
+
+    private fun showBasic(call: CallInfo) {
+        val named = if (call.name.isEmpty()) call.copy(name = book.nameOf(call.number)) else call
+        update(CallsInfo(listOf(named), muted = false, routes = emptyList(), fullControl = false, takenBy = ""))
     }
 
     @SuppressLint("MissingPermission") // Checked by canCall.
@@ -431,6 +549,7 @@ class CallCenter @Inject constructor(
         private const val LAST_PHONE = "last_phone"
         private const val DIAL_MS = 15_000L
         private const val ASK = "ask"
+        private const val NUMBER_MS = 700L
         private val EDITS = setOf("star", "unstar", "block", "unblock", "delete_call", "delete_calls_with")
 
         /** A device that has not appeared as a headset by then will not. */

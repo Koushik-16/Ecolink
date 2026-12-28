@@ -27,6 +27,8 @@ class LocalNetwork(private val connectivity: ConnectivityManager) {
 
     fun clear() = networks.clear()
 
+    val isEmpty: Boolean get() = networks.isEmpty()
+
     /** The network to use, or null if Android's own choice is right. */
     fun choose(): Network? {
         val all = networks.toMap()

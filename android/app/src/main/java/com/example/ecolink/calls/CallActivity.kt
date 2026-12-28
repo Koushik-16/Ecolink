@@ -30,6 +30,7 @@ import com.example.ecolink.ui.calls.dialerTools
 import com.example.ecolink.ui.theme.EcolinkTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.flow.update
 
 /**
  * The phone screen: running calls, or the dial pad. A tablet uses its connected
@@ -109,8 +110,14 @@ class CallActivity : ComponentActivity() {
         read(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        center.openScreens.update { it + 1 }
+    }
+
     override fun onStop() {
         super.onStop()
+        center.openScreens.update { it - 1 }
         hold(false)
     }
 

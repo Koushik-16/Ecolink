@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
@@ -29,6 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -77,6 +79,13 @@ class TransferCenter @Inject constructor(
     /** Newest first. */
     val transfers = _transfers.asStateFlow()
 
+    private val meter = SpeedMeter(SystemClock::elapsedRealtime)
+    private val _speeds = MutableStateFlow(emptyMap<String, Speed>())
+
+    /** How fast the running transfers are, by their ids. */
+    val speeds = _speeds.asStateFlow()
+    private var measuring: Job? = null
+
     private val _received = MutableStateFlow(emptyMap<String, Uri>())
 
     /** Where received files can be opened, by the id of their transfer. */
@@ -106,8 +115,27 @@ class TransferCenter @Inject constructor(
         // First, because [fetch] looks at the result as soon as the list changes.
         val isFetched = !transfer.outgoing && isFetched(transfer)
         _transfers.update { it.with(transfer) }
-        notification.show(_transfers.value)
+        if (!isFetched) measure(transfer)
+        notification.show(_transfers.value, speeds.value)
         if (transfer.state == TransferState.DONE && !transfer.outgoing && !isFetched) received(transfer)
+    }
+
+    @Synchronized
+    private fun measure(transfer: Transfer) {
+        meter.update(transfer)
+        _speeds.value = meter.speeds()
+        if (meter.isEmpty || measuring?.isActive == true) return
+        // A transfer that stands still reports nothing, and its speed has to fall all the same.
+        measuring = scope.launch {
+            while (measureAgain()) delay(1000)
+        }
+    }
+
+    @Synchronized
+    private fun measureAgain(): Boolean {
+        _speeds.value = meter.speeds()
+        if (meter.isEmpty) measuring = null
+        return !meter.isEmpty
     }
 
     /**

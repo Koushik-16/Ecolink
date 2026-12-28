@@ -31,14 +31,22 @@ class StreamRequestActivity : ComponentActivity() {
     private lateinit var key: StreamKey
     private var answered = false
 
-    private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
+    private val askPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // A camera also works without the microphone; its videos then have no sound.
+        if (needed?.let(::isGranted) != false) {
             allowed()
         } else {
             Toast.makeText(this, R.string.streams_permission, Toast.LENGTH_LONG).show()
             decline()
         }
     }
+
+    private val needed: String?
+        get() = when (key.kind) {
+            StreamKind.CAMERA -> Manifest.permission.CAMERA
+            StreamKind.MICROPHONE, StreamKind.SYSTEM_AUDIO -> Manifest.permission.RECORD_AUDIO
+            StreamKind.SCREEN -> null
+        }
 
     private val askProjection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val data = it.data
@@ -55,6 +63,13 @@ class StreamRequestActivity : ComponentActivity() {
             return
         }
         key = StreamKey(device, kind)
+        if (intent.getBooleanExtra(INCOMING, false)) {
+            // Sound that already arrives. From a window, Android lets it play.
+            answered = true
+            StreamService.start(this, key.copy(incoming = true), null)
+            finish()
+            return
+        }
         if (savedInstanceState != null) return // A system dialog is already open.
         if (needsAndroidConsent) {
             allowed() // Android shows its own question.
@@ -77,20 +92,22 @@ class StreamRequestActivity : ComponentActivity() {
         AlertDialog(
             onDismissRequest = ::decline,
             title = { Text(stringResource(key.kind.question, center.deviceName(key.deviceId))) },
-            text = { Text(stringResource(R.string.streams_explain)) },
+            text = {
+                val isCamera = key.kind == StreamKind.CAMERA
+                Text(stringResource(if (isCamera) R.string.streams_explain_camera else R.string.streams_explain))
+            },
             confirmButton = { Button(onClick = ::allowed) { Text(stringResource(R.string.setup_allow)) } },
             dismissButton = { TextButton(onClick = ::decline) { Text(stringResource(R.string.streams_decline)) } },
         )
     }
 
     private fun allowed() {
-        val permission = when (key.kind) {
-            StreamKind.CAMERA -> Manifest.permission.CAMERA
-            StreamKind.MICROPHONE, StreamKind.SYSTEM_AUDIO -> Manifest.permission.RECORD_AUDIO
-            StreamKind.SCREEN -> null
-        }
+        val permission = needed
+        val isCamera = key.kind == StreamKind.CAMERA
         when {
-            permission != null && !isGranted(permission) -> askPermission.launch(permission)
+            permission != null && !isGranted(permission) -> askPermission.launch(
+                if (isCamera) arrayOf(permission, Manifest.permission.RECORD_AUDIO) else arrayOf(permission)
+            )
             needsAndroidConsent -> {
                 val manager = getSystemService(MediaProjectionManager::class.java)
                 askProjection.launch(
@@ -117,12 +134,13 @@ class StreamRequestActivity : ComponentActivity() {
     companion object {
         private const val DEVICE = "device"
         private const val KIND = "kind"
+        private const val INCOMING = "incoming"
 
         fun intent(context: Context, key: StreamKey): Intent =
             Intent(context, StreamRequestActivity::class.java)
-                .setAction("${key.deviceId}/${key.kind}") // Makes each request a separate PendingIntent.
+                .setAction("${key.deviceId}/${key.kind}/${key.incoming}") // Makes each request a separate PendingIntent.
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
                 .putExtra(DEVICE, key.deviceId)
-                .putExtra(KIND, key.kind.ordinal)
+                .putExtra(KIND, key.kind.ordinal).putExtra(INCOMING, key.incoming)
     }
 }

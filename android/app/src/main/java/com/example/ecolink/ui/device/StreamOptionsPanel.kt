@@ -12,15 +12,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ecolink.R
-import com.example.ecolink.core.CameraOptions
 import com.example.ecolink.core.StreamKind
 import com.example.ecolink.core.StreamOptions
+import com.example.ecolink.streams.SoundRoute
 import com.example.ecolink.streams.StreamKey
 import com.example.ecolink.streams.StreamState
+import com.example.ecolink.streams.USUAL_CAMERA
 import com.example.ecolink.ui.isNarrow
 import kotlin.math.roundToInt
 
@@ -55,11 +58,11 @@ internal fun StreamOptionsPanel(
                 }
             }
             StreamKind.CAMERA -> {
-                val camera = options.camera ?: CameraOptions(front = false, zoom = 1f, torch = false)
+                val camera = options.camera ?: USUAL_CAMERA
                 Choice(
                     R.string.option_camera, listOf(false to R.string.camera_back, true to R.string.camera_front),
                     camera.front,
-                ) { change(options.copy(camera = CameraOptions(it, 1f, torch = false))) }
+                ) { change(options.copy(camera = USUAL_CAMERA.copy(front = it))) }
                 Choice(R.string.option_size, SIZES.dropLast(1), options.maxSize) {
                     change(options.copy(maxSize = it))
                 }
@@ -83,10 +86,20 @@ internal fun StreamOptionsPanel(
                 Choice(
                     R.string.option_sound, listOf(false to R.string.on, true to R.string.muted), state.muted,
                 ) { onChange(state.copy(muted = it)) }
+                if (!key.incoming) {
+                    Choice(
+                        R.string.option_quality, listOf(false to R.string.quality_best, true to R.string.quality_saver),
+                        state.savesData,
+                    ) { onChange(state.copy(savesData = it)) }
+                }
                 if (!key.incoming && key.kind == StreamKind.SYSTEM_AUDIO) {
                     Choice(
                         R.string.option_play_here, listOf(false to R.string.off, true to R.string.on), state.playHere,
                     ) { onChange(state.copy(playHere = it)) }
+                    val ignoresMute by SoundRoute.ignoresMute.collectAsStateWithLifecycle()
+                    if (running && ignoresMute) {
+                        Text(stringResource(R.string.sound_press_volume), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }

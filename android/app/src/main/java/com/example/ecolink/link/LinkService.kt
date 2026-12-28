@@ -54,7 +54,7 @@ class LinkService : Service() {
             NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW)
         )
         scope.launch {
-            link.state.map { it.connectedCount }.distinctUntilChanged().drop(1).collect {
+            link.shown.map { it.connectedCount }.distinctUntilChanged().drop(1).collect {
                 notifications.notify(NOTIFICATION, buildNotification(it))
             }
         }

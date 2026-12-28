@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SoundPlanTest {
-    private val state = StreamState(StreamOptions(emptyList(), 0u, 0u, 0u, null))
+    private val state = StreamState(StreamOptions(emptyList(), 0u, 0u, 0u, null, 0u))
     private val talking = StreamKey("a", StreamKind.MICROPHONE) to state
     private val hearing = StreamKey("a", StreamKind.MICROPHONE, incoming = true) to state
     private val sharing = StreamKey("a", StreamKind.SYSTEM_AUDIO) to state

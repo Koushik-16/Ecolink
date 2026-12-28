@@ -152,9 +152,7 @@ class CallAction : BroadcastReceiver() {
     @Inject lateinit var center: CallCenter
 
     override fun onReceive(context: Context, intent: Intent) {
-        val input = CallInput(
-            intent.getStringExtra(ACTION).orEmpty(), intent.getStringExtra(CALL).orEmpty(), "",
-        )
+        val input = callInput(intent.getStringExtra(ACTION).orEmpty(), intent.getStringExtra(CALL).orEmpty())
         val device = intent.getStringExtra(DEVICE)
         if (device == null) center.run(input) else center.send(device, input)
     }

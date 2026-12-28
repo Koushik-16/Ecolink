@@ -8,10 +8,16 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import com.example.ecolink.R
+import com.example.ecolink.core.DeviceKind
+import com.example.ecolink.core.CameraOptions
+import com.example.ecolink.core.CameraState
 import com.example.ecolink.core.CoreException
+import com.example.ecolink.core.DisconnectReason
 import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.core.StreamAction
 import com.example.ecolink.core.StreamInfo
@@ -31,11 +37,13 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -49,6 +57,8 @@ data class StreamState(
     val volume: Float = 1f,
     /** Sound that is shared is also heard on this device. */
     val playHere: Boolean = false,
+    /** Sound is compressed on a fast network too. */
+    val savesData: Boolean = false,
 )
 
 /** Decides which live streams run. [StreamService] runs them. */
@@ -81,6 +91,14 @@ class StreamCenter @Inject constructor(
     /** Screens and cameras of other devices that arrive now. [ViewerActivity] shows them. */
     val pictures = _pictures.asStateFlow()
 
+    private val _cameras = MutableStateFlow(emptyMap<String, CameraState>())
+
+    /** What the cameras of other devices can do and do now, by device. */
+    val cameras = _cameras.asStateFlow()
+
+    /** When a connection broke off last. */
+    private val lostAt = ConcurrentHashMap<String, Long>()
+
     private val _refused = MutableSharedFlow<StreamKey>(extraBufferCapacity = 4)
 
     /** Emits a request of this device that the other one did not allow. */
@@ -97,11 +115,16 @@ class StreamCenter @Inject constructor(
             val packages = context.packageManager
             add("screen")
             add("viewer")
-            if (packages.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) add("camera")
+            if (packages.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                add("camera")
+                add("camera_control")
+            }
             if (packages.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) add("microphone")
             if (packages.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT)) {
                 add("system_audio")
                 add("speaker")
+                add("opus")
+                add("hires_audio")
             }
         }
 
@@ -112,10 +135,8 @@ class StreamCenter @Inject constructor(
                 val key = StreamKey(event.deviceId, event.kind, incoming = true)
                 if (event.kind == StreamKind.SYSTEM_AUDIO || event.kind == StreamKind.MICROPHONE) {
                     arrived[key] = event.streamId to event.info
-                    if (!StreamService.start(context, key, null)) {
-                        arrived.remove(key)
-                        link.current?.takeStream(event.streamId)?.stop()
-                    }
+                    // Android does not let every app begin to play in the background. The user can.
+                    if (!StreamService.start(context, key, null)) offerToPlay(key)
                 } else {
                     val receiver = link.current?.takeStream(event.streamId) ?: return
                     _pictures.update { it + (key to Picture(event.streamId, event.info, receiver)) }
@@ -124,17 +145,58 @@ class StreamCenter @Inject constructor(
             }
             is NodeEvent.StreamEnded -> {
                 val key = StreamKey(event.deviceId, event.kind, incoming = true)
-                // A turned screen comes as a new stream, which may start before the old one ends.
-                _pictures.update { if (it[key]?.id == event.streamId) it - key else it }
-                if (key !in pictures.value) {
-                    asked.remove(key)
-                    notifications.cancel(key.tag, PICTURE)
+                if (arrived[key]?.first == event.streamId) {
+                    arrived.remove(key)
+                    notifications.cancel(key.tag, SOUND)
                 }
+                if (key.kind.isPicture) scope.launch { pictureEnded(key, event.streamId) }
             }
-            is NodeEvent.SessionDown -> forget(event.deviceId)
-            is NodeEvent.PeerRemoved -> forget(event.deviceId)
+            is NodeEvent.SessionDown -> forget(event.deviceId, isLost = event.reason == DisconnectReason.LOST)
+            is NodeEvent.PeerRemoved -> forget(event.deviceId, isLost = false)
             else -> Unit
         }
+    }
+
+    /**
+     * A turned screen or another camera comes as a new stream. Its start and the end of the old
+     * one arrive in any order, so only after a moment is it known that nothing follows.
+     */
+    private suspend fun pictureEnded(key: StreamKey, id: ULong) {
+        // A PC can open its cameras only one after the other.
+        val isPc = link.state.value.devices.any { it.peer.deviceId == key.deviceId && it.peer.kind == DeviceKind.PC }
+        delay(if (isPc && key.kind == StreamKind.CAMERA) REPLACE_PC_MS else REPLACE_MS)
+        val before = _pictures.getAndUpdate { if (it[key]?.id == id) it - key else it }
+        // Otherwise another one is shown, or the user has closed it and may be asking again.
+        if (before[key]?.id != id) return
+        // Lost together with the connection, it comes back by itself.
+        if (mayComeBack(key.deviceId)) return
+        asked.remove(key)
+        notifications.cancel(key.tag, PICTURE)
+    }
+
+    override fun onLost(deviceId: String) {
+        lostAt[deviceId] = SystemClock.elapsedRealtime()
+    }
+
+    /** The connection to a device is lost, or was just now, and nobody wants it so. */
+    fun mayComeBack(deviceId: String): Boolean {
+        val device = link.state.value.devices.find { it.peer.deviceId == deviceId } ?: return false
+        val since = SystemClock.elapsedRealtime() - (lostAt[deviceId] ?: -JUST_LOST_MS)
+        return !device.isPaused && (!device.isConnected || since < JUST_LOST_MS)
+    }
+
+    /** For a stream to a device. */
+    fun target(key: StreamKey) = object : StreamTarget {
+        private val ownRate = context.getSystemService(AudioManager::class.java)
+            .getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: SoundFormat.USUAL_RATE
+
+        override fun way(savesData: Boolean): SoundWay? {
+            val device = link.state.value.devices.find { it.peer.deviceId == key.deviceId && it.isConnected } ?: return null
+            val most = initial(key).options.maxSampleRate.toInt()
+            return SoundWay(device.features, device.isOverBluetooth, most, ownRate, savesData)
+        }
+
+        override val mayComeBack: Boolean get() = mayComeBack(key.deviceId)
     }
 
     override fun onTurnedOff(parts: Set<Part>) {
@@ -169,6 +231,8 @@ class StreamCenter @Inject constructor(
             is StreamAction.Camera -> running.value[key]?.let { current ->
                 change(key, current.copy(options = current.options.copy(camera = action.v1)))
             }
+            is StreamAction.Capture -> if (key in running.value) service?.capture(key, action.v1)
+            is StreamAction.CameraState -> _cameras.update { it + (key.deviceId to action.v1) }
         }
     }
 
@@ -180,15 +244,21 @@ class StreamCenter @Inject constructor(
         key.kind == StreamKind.SYSTEM_AUDIO && key.copy(kind = StreamKind.SCREEN) in running.value &&
             context.isGranted(Manifest.permission.RECORD_AUDIO) && service?.canReuseConsent(key.kind) == true
 
-    private fun forget(deviceId: String) {
+    /** After a loss, what the user has allowed here waits for a while by itself, so nobody is asked again. */
+    private fun forget(deviceId: String, isLost: Boolean) {
         requests.keys.filter { it.deviceId == deviceId }.forEach {
             requests.remove(it)
             notifications.cancel(it.tag, REQUEST)
         }
-        arrived.keys.removeAll { it.deviceId == deviceId }
+        arrived.keys.filter { it.deviceId == deviceId }.forEach {
+            arrived.remove(it)
+            notifications.cancel(it.tag, SOUND)
+        }
+        _cameras.update { it - deviceId }
         asked.removeAll { it.deviceId == deviceId }
         _pictures.update { all -> all.filterKeys { it.deviceId != deviceId } }
-        running.value.keys.filter { it.deviceId == deviceId }.forEach { service?.stop(it) }
+        running.value.keys.filter { it.deviceId == deviceId && (it.incoming || !isLost) }
+            .forEach { service?.stop(it) }
     }
 
     fun deviceName(id: String): String =
@@ -200,7 +270,9 @@ class StreamCenter @Inject constructor(
     /** Applies at once to a running stream, and otherwise when it starts. */
     fun change(key: StreamKey, state: StreamState) {
         // The next stream starts the same way, but never muted or with the light on.
-        val camera = state.options.camera?.copy(torch = false, zoom = 1f)
+        val camera = state.options.camera?.copy(
+            torch = false, zoom = 1f, exposure = 0f, focus = null, whiteBalance = "",
+        )
         _prepared.update { it + (key to state.copy(options = state.options.copy(camera = camera), muted = false)) }
         if (key !in running.value) return
         _running.update { if (key in it) it + (key to state) else it }
@@ -218,7 +290,7 @@ class StreamCenter @Inject constructor(
 
     /** Asks another device to send its sound here. */
     fun listenTo(deviceId: String, kind: StreamKind) =
-        tell(deviceId, kind, StreamAction.Request(DEFAULT_OPTIONS.copy(codecs = listOf("audio/raw"))))
+        tell(deviceId, kind, StreamAction.Request(DEFAULT_OPTIONS.copy(codecs = SOUND_FORMATS)))
 
     /** Opens the screen or camera of another device in its own window. Call from a visible one. */
     fun watch(deviceId: String, kind: StreamKind) =
@@ -229,6 +301,14 @@ class StreamCenter @Inject constructor(
         asked += key
         val options = (prepared.value[key] ?: StreamState(DEFAULT_OPTIONS)).options
         tell(key.deviceId, key.kind, StreamAction.Request(options.copy(codecs = videoFormats())))
+    }
+
+    /** Changes the camera of another device that is shown here. */
+    fun controlCamera(deviceId: String, wish: CameraOptions) {
+        val key = StreamKey(deviceId, StreamKind.CAMERA, incoming = true)
+        val state = prepared.value[key] ?: StreamState(DEFAULT_OPTIONS)
+        change(key, state.copy(options = state.options.copy(camera = wish)))
+        tell(deviceId, StreamKind.CAMERA, StreamAction.Camera(wish))
     }
 
     fun stop(key: StreamKey) {
@@ -276,6 +356,12 @@ class StreamCenter @Inject constructor(
         }
     }
 
+    private fun offerToPlay(key: StreamKey) = openOrNotify(
+        key, SOUND, StreamRequestActivity.intent(context, key),
+        context.getString(R.string.streams_playing_from, context.getString(key.kind.title), deviceName(key.deviceId)),
+        R.string.streams_tap_play,
+    )
+
     private fun ask(key: StreamKey) = openOrNotify(
         key, REQUEST, StreamRequestActivity.intent(context, key),
         context.getString(key.kind.question, deviceName(key.deviceId)), R.string.streams_tap,
@@ -316,9 +402,22 @@ class StreamCenter @Inject constructor(
         const val REQUEST_CHANNEL = "stream_requests"
         const val REQUEST = 30
         const val PICTURE = 32
-        val DEFAULT_OPTIONS = StreamOptions(listOf("video/avc", "audio/raw"), 1920u, 60u, 0u, null)
+        const val SOUND = 33
+
+        /** What this device can play, best first. */
+        val SOUND_FORMATS = listOf(SoundFormat.RAW_24, SoundFormat.RAW, SoundFormat.OPUS)
+        const val JUST_LOST_MS = 5_000L
+        const val REPLACE_MS = 1_500L
+        const val REPLACE_PC_MS = 5_000L
+        val DEFAULT_OPTIONS = StreamOptions(
+            listOf("video/avc", "audio/raw"), 1920u, 60u, 0u, null, SoundFormat.HIGH_RATE.toUInt(),
+        )
     }
 }
+
+/** Android allows it only after a question of its own. */
+val StreamKey.usesProjection: Boolean
+    get() = !incoming && (kind == StreamKind.SCREEN || kind == StreamKind.SYSTEM_AUDIO)
 
 val StreamKind.isPicture: Boolean get() = this == StreamKind.SCREEN || this == StreamKind.CAMERA
 

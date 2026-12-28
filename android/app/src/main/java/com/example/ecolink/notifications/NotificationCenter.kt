@@ -100,6 +100,11 @@ class NotificationCenter @Inject constructor(
         emptyList() // The user has just withdrawn the permission.
     }
 
+    /** Who calls, as the phone app writes it. Empty without access to notifications. */
+    fun callerTitle(): String = active().firstOrNull {
+        it.packageName != context.packageName && it.notification.category == Notification.CATEGORY_CALL
+    }?.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+
     private fun sendAll(deviceId: String) {
         for (notification in active()) {
             val info = describe(notification, null)?.copy(alerting = false) ?: continue

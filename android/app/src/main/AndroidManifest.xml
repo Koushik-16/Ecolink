@@ -233,7 +233,9 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
             android:label="@string/control_mirror"
-            android:launchMode="singleTask"
+            android:documentLaunchMode="intoExisting"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
             android:taskAffinity=".viewer"
             android:theme="@style/Theme.Ecolink" />
 

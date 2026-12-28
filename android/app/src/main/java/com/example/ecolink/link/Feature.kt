@@ -2,6 +2,7 @@ package com.example.ecolink.link
 
 import com.example.ecolink.apps.AppCenter
 import com.example.ecolink.calls.CallCenter
+import com.example.ecolink.calls.FloatingCall
 import com.example.ecolink.clipboard.ClipboardSync
 import com.example.ecolink.core.Node
 import com.example.ecolink.core.NodeEvent
@@ -44,6 +45,12 @@ interface Feature {
      */
     fun onConnected(deviceId: String) {}
 
+    /**
+     * The connection to a device has broken off just now. Most often it is back within a few
+     * seconds. If not, the event `SessionDown` follows, after which it counts as away.
+     */
+    fun onLost(deviceId: String) {}
+
     /** A connected device stopped offering [gone], or the user turned it off here. */
     fun onGone(deviceId: String, gone: Set<String>) {}
 
@@ -54,6 +61,7 @@ interface Feature {
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class FeatureModule {
+    @Binds @IntoSet abstract fun floatingCall(feature: FloatingCall): Feature
     @Binds @IntoSet abstract fun headphones(feature: HeadphoneSwitch): Feature
     @Binds @IntoSet abstract fun transfers(feature: TransferCenter): Feature
     @Binds @IntoSet abstract fun sharedFiles(feature: SharedFiles): Feature

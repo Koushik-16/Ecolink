@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ecolink.R
+import com.example.ecolink.calls.callInput
 import com.example.ecolink.calls.numberKey
 import com.example.ecolink.calls.routeTo
 import com.example.ecolink.calls.title
@@ -80,6 +81,9 @@ fun CallScreen(
     modifier: Modifier = Modifier,
     /** Devices that can take over the call, by id. */
     takers: Map<String, String> = emptyMap(),
+    /** The phone with the call, if it is another device. */
+    phoneId: String = "",
+    phoneName: String = "",
     /** Phones to choose from, by id, and the one that will make the call. */
     phones: Map<String, String> = emptyMap(),
     phone: String? = null,
@@ -91,7 +95,7 @@ fun CallScreen(
     BackHandler(isAdding) { isAdding = false }
     var choosingSimFor by rememberSaveable { mutableStateOf<String?>(null) }
     val sims = book?.sims.orEmpty()
-    fun dial(number: String, sim: String) = onInput(CallInput("dial", sim, number))
+    fun dial(number: String, sim: String) = onInput(callInput("dial", sim, number))
     if (calls.calls.isEmpty() || isAdding) {
         val onDial = { number: String ->
             val usual = sims.find { it.id == tools.values.simFor[numberKey(number)] }
@@ -102,7 +106,7 @@ fun CallScreen(
             Dialer(book, initialNumber, tools, onInput, onDial, Modifier.weight(1f).fillMaxWidth())
         }
     } else {
-        RunningCalls(calls, takers, tools.values.replies, onInput, { isAdding = true }, modifier)
+        RunningCalls(calls, takers, phoneId, phoneName, tools.values.replies, onInput, { isAdding = true }, modifier)
     }
     choosingSimFor?.let { number ->
         SimDialog(sims, onDismiss = { choosingSimFor = null }) {
@@ -192,6 +196,8 @@ internal fun RoundButton(
 private fun RunningCalls(
     calls: CallsInfo,
     takers: Map<String, String>,
+    phoneId: String,
+    phoneName: String,
     replies: List<String>,
     onInput: (CallInput) -> Unit,
     onAdd: () -> Unit,
@@ -205,7 +211,20 @@ private fun RunningCalls(
         verticalArrangement = Arrangement.spacedBy(if (isShort) 12.dp else 20.dp),
     ) {
         for (call in calls.calls) CallCard(call, calls.fullControl, replies, onInput)
-        if (!calls.fullControl || calls.calls.all { it.state == "ringing" }) return@Column
+        if (calls.calls.all { it.state == "ringing" }) return@Column
+        // Nobody should wonder why the voice is not here.
+        val isAtPhone = calls.takenBy.isEmpty() || calls.takenBy == phoneId
+        if (phoneName.isNotEmpty() && calls.takenBy !in takers && !(calls.fullControl && isAtPhone)) {
+            val text = if (calls.fullControl) R.string.calls_talk_there else R.string.calls_talk_there_only
+            Text(
+                stringResource(text, phoneName), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (!calls.fullControl) {
+            Takers(calls, takers, phoneId, phoneName, onInput)
+            return@Column
+        }
         val spacing = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
         val on = MaterialTheme.colorScheme.primary
         val onContent = MaterialTheme.colorScheme.onPrimary
@@ -215,7 +234,7 @@ private fun RunningCalls(
             RoundButton(
                 R.drawable.ic_mic, stringResource(R.string.calls_mute),
                 if (calls.muted) on else idle, if (calls.muted) onContent else idleContent,
-            ) { onInput(CallInput(if (calls.muted) "unmute" else "mute", "", "")) }
+            ) { onInput(callInput(if (calls.muted) "unmute" else "mute", "", "")) }
             RoundButton(
                 R.drawable.ic_dialpad, stringResource(R.string.calls_keypad),
                 if (showKeys) on else idle, if (showKeys) onContent else idleContent,
@@ -223,41 +242,57 @@ private fun RunningCalls(
             RoundButton(R.drawable.ic_add, stringResource(R.string.calls_add), onClick = onAdd)
             calls.calls.find { it.canMerge }?.let {
                 RoundButton(R.drawable.ic_link, stringResource(R.string.calls_merge)) {
-                    onInput(CallInput("merge", it.id, ""))
+                    onInput(callInput("merge", it.id, ""))
                 }
             }
             if (calls.calls.size > 1) {
                 RoundButton(R.drawable.ic_transfers, stringResource(R.string.calls_swap)) {
-                    onInput(CallInput("swap", "", ""))
+                    onInput(callInput("swap", "", ""))
                 }
             }
         }
         if (showKeys) {
             val active = calls.calls.find { it.state == "active" }?.id.orEmpty()
-            Keypad { onInput(CallInput("tone", active, "$it")) }
+            Keypad { onInput(callInput("tone", active, "$it")) }
         }
-        // Those that are connected already are among the routes.
-        val others = takers.filterValues { routeTo(it, calls.routes) == null }
-        if (calls.routes.size > 1 || others.isNotEmpty()) {
-            Text(stringResource(R.string.calls_audio), style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = spacing) {
-                for (route in calls.routes) {
-                    FilterChip(
-                        selected = route.active,
-                        onClick = { onInput(CallInput("route", "", route.id)) },
-                        label = { Text(route.name) },
-                        leadingIcon = { Icon(painterResource(route.icon), null, Modifier.size(18.dp)) },
-                    )
-                }
-                for ((id, name) in others) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { onInput(CallInput("transfer", "", id)) },
-                        label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_pc), null, Modifier.size(18.dp)) },
-                    )
-                }
-            }
+        Takers(calls, takers, phoneId, phoneName, onInput)
+    }
+}
+
+/** Where the call can be heard: speaker and headsets of the phone, and other devices. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Takers(
+    calls: CallsInfo,
+    takers: Map<String, String>,
+    phoneId: String,
+    phoneName: String,
+    onInput: (CallInput) -> Unit,
+) {
+    // Those that are connected already are among the routes.
+    val others = takers.filterValues { routeTo(it, calls.routes) == null }
+    val canGoBack = calls.routes.isEmpty() && phoneId.isNotEmpty() && calls.takenBy in takers
+    if (calls.routes.size < 2 && others.isEmpty() && !canGoBack) return
+    Text(stringResource(R.string.calls_audio), style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+        for (route in calls.routes) {
+            FilterChip(
+                selected = route.active,
+                onClick = { onInput(callInput("route", value = route.id)) },
+                label = { Text(route.name) },
+                leadingIcon = { Icon(painterResource(route.icon), null, Modifier.size(18.dp)) },
+            )
+        }
+        val devices = if (canGoBack) mapOf(phoneId to phoneName) + others else others
+        for ((id, name) in devices) {
+            FilterChip(
+                selected = id == calls.takenBy,
+                onClick = { onInput(callInput("transfer", value = id)) },
+                label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = {
+                    Icon(painterResource(if (id == phoneId) R.drawable.ic_phone else R.drawable.ic_pc), null, Modifier.size(18.dp))
+                },
+            )
         }
     }
 }
@@ -277,7 +312,7 @@ private fun CallCard(
     replies: List<String>,
     onInput: (CallInput) -> Unit,
 ) {
-    fun send(action: String) = onInput(CallInput(action, call.id, ""))
+    fun send(action: String) = onInput(callInput(action, call.id))
     val about: @Composable () -> Unit = {
         Avatar(call.name, if (isShort) 72.dp else 112.dp)
         Text(
@@ -341,7 +376,7 @@ private fun CallCard(
 private fun RingingExtras(call: CallInfo, replies: List<String>, onInput: (CallInput) -> Unit) {
     var isReplying by rememberSaveable(call.id) { mutableStateOf(false) }
     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        FilledTonalButton(onClick = { onInput(CallInput("silence", call.id, "")) }) {
+        FilledTonalButton(onClick = { onInput(callInput("silence", call.id, "")) }) {
             Text(stringResource(R.string.calls_silence))
         }
         if (call.number.isNotEmpty()) {
@@ -352,7 +387,7 @@ private fun RingingExtras(call: CallInfo, replies: List<String>, onInput: (CallI
     var own by rememberSaveable { mutableStateOf("") }
     fun reply(text: String) {
         isReplying = false
-        onInput(CallInput("reject_text", call.id, text))
+        onInput(callInput("reject_text", call.id, text))
     }
     AlertDialog(
         onDismissRequest = { isReplying = false },
@@ -378,10 +413,10 @@ private fun Member(member: CallMember, onInput: (CallInput) -> Unit) = Item(
     member.name.ifEmpty { member.number }, leading = { Avatar(member.name, 40.dp) }, isTrailingWide = true,
     trailing = {
         Row {
-            TextButton(onClick = { onInput(CallInput("split", member.id, "")) }) {
+            TextButton(onClick = { onInput(callInput("split", member.id, "")) }) {
                 Text(stringResource(R.string.calls_split))
             }
-            IconButton(onClick = { onInput(CallInput("hang_up", member.id, "")) }) {
+            IconButton(onClick = { onInput(callInput("hang_up", member.id, "")) }) {
                 Icon(painterResource(R.drawable.ic_close), stringResource(R.string.calls_hang_up))
             }
         }
@@ -389,7 +424,7 @@ private fun Member(member: CallMember, onInput: (CallInput) -> Unit) = Item(
 )
 
 @Composable
-private fun callTime(since: Long): String {
+internal fun callTime(since: Long): String {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(since) {
         while (true) {

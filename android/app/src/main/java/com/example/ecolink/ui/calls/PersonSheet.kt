@@ -33,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.ecolink.R
+import com.example.ecolink.calls.callInput
 import com.example.ecolink.calls.numberKey
 import com.example.ecolink.core.CallInput
 import com.example.ecolink.core.ContactInfo
@@ -82,7 +83,7 @@ internal fun PersonContent(
     val calls = book?.recentCalls.orEmpty().filter { numberKey(it.number) in keys }
     val name = contact?.name ?: calls.firstOrNull()?.name.orEmpty()
     var question by rememberSaveable { mutableStateOf<String?>(null) }
-    fun send(action: String, value: String) = onInput(CallInput(action, "", value))
+    fun send(action: String, value: String) = onInput(callInput(action, "", value))
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Avatar(name, 80.dp)

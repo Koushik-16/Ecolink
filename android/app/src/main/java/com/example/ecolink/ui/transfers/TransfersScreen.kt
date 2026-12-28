@@ -32,8 +32,10 @@ import com.example.ecolink.R
 import com.example.ecolink.core.Transfer
 import com.example.ecolink.core.TransferState
 import com.example.ecolink.files.ReceiveFolder
+import com.example.ecolink.files.Speed
 import com.example.ecolink.files.TransferCenter
 import com.example.ecolink.files.isFinished
+import com.example.ecolink.files.text
 import com.example.ecolink.files.viewer
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.ui.BackBar
@@ -63,6 +65,7 @@ class TransfersViewModel @Inject constructor(
 @Composable
 fun TransfersScreen(onClose: () -> Unit, model: TransfersViewModel = hiltViewModel()) {
     val transfers by model.center.transfers.collectAsStateWithLifecycle()
+    val speeds by model.center.speeds.collectAsStateWithLifecycle()
     val received by model.center.received.collectAsStateWithLifecycle()
     val sent by model.center.sent.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -81,7 +84,7 @@ fun TransfersScreen(onClose: () -> Unit, model: TransfersViewModel = hiltViewMod
             itemsIndexed(transfers, key = { _, it -> it.id }) { index, transfer ->
                 ListRow(index, transfers.size, Modifier.animateItem()) {
                     TransferRow(
-                        transfer, model.deviceName(transfer.deviceId), model.center,
+                        transfer, model.deviceName(transfer.deviceId), model.center, speed = speeds[transfer.id],
                         file = received[transfer.id] ?: sent[transfer.id],
                         onOpen = received[transfer.id]?.let { uri ->
                             { context.startActivity(viewer(context, uri, transfer.name)) }
@@ -98,6 +101,7 @@ internal fun TransferRow(
     transfer: Transfer,
     device: String,
     center: TransferCenter?,
+    speed: Speed? = null,
     file: Uri? = null,
     onOpen: (() -> Unit)? = null,
 ) {
@@ -141,6 +145,13 @@ internal fun TransferRow(
         if (transfer.state.isFinished) return@Column
         val progress =
             if (transfer.size > 0u) transfer.transferred.toFloat() / transfer.size.toFloat() else 0f
+        // Always there while it runs, so that nothing moves when the speed becomes known.
+        if (transfer.state == TransferState.RUNNING) {
+            Text(
+                speed?.text(context).orEmpty(), Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.primary, maxLines = 1,
+            )
+        }
         // The buttons are here, because the name needs the whole width above.
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.weight(1f).padding(end = 8.dp))

@@ -28,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -49,9 +50,12 @@ import com.example.ecolink.core.PointerInput
 import com.example.ecolink.core.StreamKind
 import com.example.ecolink.files.FolderSync
 import com.example.ecolink.files.NewPhotos
+import com.example.ecolink.files.Speed
 import com.example.ecolink.files.SyncedFolder
 import com.example.ecolink.files.TransferCenter
 import com.example.ecolink.files.progress
+import com.example.ecolink.files.text
+import com.example.ecolink.files.total
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkedDevice
 import com.example.ecolink.link.Part
@@ -106,7 +110,7 @@ class DeviceViewModel @AssistedInject constructor(
         fun create(id: String): DeviceViewModel
     }
 
-    val device = link.state.map { state -> state.devices.find { it.peer.deviceId == id } }
+    val device = link.shown.map { state -> state.devices.find { it.peer.deviceId == id } }
     val nowPlaying = player.others.map { it[id] }
 
     /** Apps of the device; empty until they have arrived. */
@@ -207,6 +211,11 @@ class DeviceViewModel @AssistedInject constructor(
 
     /** Files on their way to or from the device: how many, and how much of them has arrived. */
     val progress = transfers.transfers.map { all -> all.filter { it.deviceId == id }.progress() }
+
+    /** How fast these files move. */
+    val speed = combine(transfers.transfers, transfers.speeds) { all, speeds ->
+        speeds.total(all.filter { it.deviceId == id })
+    }
 
     private val newMessages = Channel<Int>(Channel.CONFLATED)
 
@@ -324,6 +333,7 @@ fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePa
         Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
     ) { granted -> if (granted) model.sendNewPhotos(true) }
     val progress by model.progress.collectAsStateWithLifecycle(0 to 0f)
+    val speed by model.speed.collectAsStateWithLifecycle(null)
     val apps by model.remoteApps.collectAsStateWithLifecycle(emptyList())
     val folders by model.syncedFolders.collectAsStateWithLifecycle(emptyList())
     val commands by model.commands.collectAsStateWithLifecycle(emptyList())
@@ -360,7 +370,9 @@ fun DeviceControls(device: LinkedDevice, model: DeviceViewModel, pages: DevicePa
     }
     val second: @Composable () -> Unit = {
         if (progress.first > 0) {
-            Group(Modifier.padding(top = 16.dp)) { Progress(progress.first, progress.second, pages.onTransfers) }
+            Group(Modifier.padding(top = 16.dp)) {
+                Progress(progress.first, progress.second, speed, pages.onTransfers)
+            }
         }
         if (folders.isNotEmpty() || "browse" in device.features) {
             SyncedFolders(folders, model::syncNow, model::stopSync) { pages.onBrowse(id) }
@@ -403,9 +415,13 @@ internal fun ControlGroups(
 }
 
 @Composable
-internal fun Progress(count: Int, part: Float, onClick: () -> Unit) {
+internal fun Progress(count: Int, part: Float, speed: Speed?, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp)) {
         Text(pluralStringResource(R.plurals.control_transfers, count, count))
+        Text(
+            speed?.text(LocalContext.current).orEmpty(), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary, maxLines = 1,
+        )
         LinearProgressIndicator({ part }, Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }

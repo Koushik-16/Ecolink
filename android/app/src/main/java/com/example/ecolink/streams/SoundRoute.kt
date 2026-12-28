@@ -12,8 +12,12 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.core.content.edit
+import com.example.ecolink.R
 import com.example.ecolink.ui.setup.isGranted
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Chooses speaker and microphone for the running streams. Used on the main thread. */
 class SoundRoute(private val context: Context) {
@@ -37,10 +41,35 @@ class SoundRoute(private val context: Context) {
     var isPhoneBusy = false
         private set
 
-    private val modes = AudioManager.OnModeChangedListener { mode ->
-        isPhoneBusy = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE
+    /** Connected devices with a call that somebody has answered. */
+    @Volatile
+    private var calling = emptySet<String>()
+
+    /** Here or on a connected device. Their microphones would send the talk around otherwise. */
+    val isAnyoneCalling: Boolean get() = isPhoneBusy || calling.isNotEmpty()
+
+    /** What comes from this device now may be the talk itself. */
+    fun isCalling(deviceId: String): Boolean = deviceId in calling
+
+    /** [isHere] is true during a call on this device, which Android may not have announced yet. */
+    fun setCalls(isHere: Boolean, elsewhere: Set<String>) {
+        isCallHere = isHere
+        calling = elsewhere
+        look(audio.mode)
+    }
+
+    private var isCallHere = false
+
+    private fun look(mode: Int) {
+        // In that mode another app talks, for example to somebody on the internet.
+        val isOtherApp = mode == AudioManager.MODE_IN_COMMUNICATION && !asCall
+        isPhoneBusy = isCallHere || mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE || isOtherApp
         apply()
     }
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val modes = AudioManager.OnModeChangedListener(::look)
 
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) = apply()
@@ -50,7 +79,7 @@ class SoundRoute(private val context: Context) {
     init {
         // The app was stopped by force while the sound was off.
         unmute()
-        audio.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper()))
+        audio.registerAudioDeviceCallback(devices, handler)
         audio.addOnModeChangedListener(context.mainExecutor, modes)
     }
 
@@ -109,12 +138,22 @@ class SoundRoute(private val context: Context) {
 
     private fun mute() {
         // Silenced by the user already: then it must stay so afterwards.
-        if (isMuted || audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+        if (isMuted || _ignoresMute.value || audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
         preferences.edit { putBoolean(MUTED, true) }
         audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        handler.postDelayed(::checkMute, 500)
+    }
+
+    /** Some phones, for example of vivo, take changes of the volume only from their own keys. */
+    private fun checkMute() {
+        if (!isMuted || audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) return
+        preferences.edit { putBoolean(MUTED, false) }
+        _ignoresMute.value = true
+        Toast.makeText(context, R.string.sound_press_volume, Toast.LENGTH_LONG).show()
     }
 
     private fun unmute() {
+        _ignoresMute.value = false
         if (!isMuted) return
         preferences.edit { putBoolean(MUTED, false) }
         audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
@@ -149,6 +188,10 @@ class SoundRoute(private val context: Context) {
 
     companion object {
         val canCancelEcho: Boolean by lazy { AcousticEchoCanceler.isAvailable() }
+        private val _ignoresMute = MutableStateFlow(false)
+
+        /** Sound is shared and also heard here, because this device does not let apps turn it off. */
+        val ignoresMute = _ignoresMute.asStateFlow()
         private const val MUTED = "muted"
         private const val CANNOT_MUTE = "cannot_mute"
         private const val AUDIBLE = 0.02f

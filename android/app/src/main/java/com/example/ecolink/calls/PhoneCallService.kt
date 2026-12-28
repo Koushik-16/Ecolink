@@ -240,7 +240,7 @@ class PhoneCallService : InCallService() {
             }
             CallRoute(it.identifier.toString(), it.endpointName.toString(), kind, it.identifier == endpoint?.identifier)
         }
-        val info = CallsInfo(calls, muted, routes, fullControl = true)
+        val info = CallsInfo(calls, muted, routes, fullControl = true, takenBy = "")
         center.update(info)
         alert.show(info)
     }

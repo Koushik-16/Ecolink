@@ -12,7 +12,6 @@ import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.core.content.edit
 import com.example.ecolink.R
-import com.example.ecolink.core.DisconnectReason
 import com.example.ecolink.core.NodeEvent
 import com.example.ecolink.ui.setup.isGranted
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -87,11 +86,12 @@ class ProblemFinder @Inject constructor(
 
     override fun onCheck() = check()
 
-    override fun onEvent(event: NodeEvent) {
+    override fun onLost(deviceId: String) {
         // The network of this device being gone is another problem.
-        if (event is NodeEvent.SessionDown && event.reason == DisconnectReason.LOST && hasLocalNetwork()) {
-            synchronized(drops) { drops += event.deviceId to SystemClock.elapsedRealtime() }
-        }
+        if (hasLocalNetwork()) synchronized(drops) { drops += deviceId to SystemClock.elapsedRealtime() }
+    }
+
+    override fun onEvent(event: NodeEvent) {
         if (event is NodeEvent.SessionDown || event is NodeEvent.SessionUp || event is NodeEvent.PeerRemoved) check()
     }
 

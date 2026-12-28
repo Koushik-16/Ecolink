@@ -117,6 +117,15 @@ import com.example.ecolink.ui.setup.SetupStep
 import com.example.ecolink.ui.theme.EcolinkTheme
 import com.example.ecolink.ui.transfers.TransferRow
 import com.example.ecolink.ui.viewer.Viewer
+import com.example.ecolink.files.Speed
+import com.example.ecolink.ui.viewer.CameraSettings
+import com.example.ecolink.ui.viewer.CameraRemote
+import com.example.ecolink.ui.calls.CallBubble
+import com.example.ecolink.streams.USUAL_CAMERA
+import com.example.ecolink.core.CameraState
+import com.example.ecolink.core.CameraLens
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Box
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
@@ -246,7 +255,7 @@ open class ScreensTest {
         Column(Modifier.padding(insets).verticalScroll(rememberScrollState()).pageWidth().padding(16.dp)) {
             val states = controlsFor(phone, all).map { control ->
                 val key = control.stream?.let { StreamKey("p", it.first, it.second) }
-                val options = StreamOptions(emptyList(), 1920u, 60u, 0u, null)
+                val options = StreamOptions(emptyList(), 1920u, 60u, 0u, null, 0u)
                 ControlState(control, key?.kind == StreamKind.SYSTEM_AUDIO, key, key?.let { StreamState(options) })
             }
             DeviceHeader(phone)
@@ -279,7 +288,7 @@ open class ScreensTest {
     )
     private val tools = DialerTools(DialerValues(listOf("On my way."), mapOf('2' to "+91 98765 43210")), message = { _, _ -> })
     private val ringing = CallsInfo(
-        listOf(CallInfo("1", "+91 98765 43210", "Asha", "ringing", 0, false, false, emptyList())), false, emptyList(), true,
+        listOf(CallInfo("1", "+91 98765 43210", "Asha", "ringing", 0, false, false, emptyList())), false, emptyList(), true, "",
     )
     private val conference = CallsInfo(
         listOf(
@@ -288,11 +297,11 @@ open class ScreensTest {
                 listOf(CallMember("2", "Asha", "1"), CallMember("3", "Ravi", "2")),
             )
         ),
-        false, emptyList(), true,
+        false, emptyList(), true, "",
     )
     private val talking = CallsInfo(
         listOf(CallInfo("1", "+91 98765 43210", "Asha", "active", now - 65_000, true, false, emptyList())), false,
-        listOf(CallRoute("1", "Earpiece", "earpiece", true), CallRoute("2", "Speaker", "speaker", false)), true,
+        listOf(CallRoute("1", "Earpiece", "earpiece", true), CallRoute("2", "Speaker", "speaker", false)), true, "",
     )
 
     @Composable
@@ -310,7 +319,7 @@ open class ScreensTest {
         }
     }
 
-    private val quiet = CallsInfo(emptyList(), false, emptyList(), false)
+    private val quiet = CallsInfo(emptyList(), false, emptyList(), false, "")
 
     @Test fun dialerWithTwoPhones() = picture("dialer-two-phones") {
         Scaffold { insets ->
@@ -462,7 +471,29 @@ open class ScreensTest {
     }
 
     @Test fun apps() = picture("apps") { AppsContent(apps, {}, {}) }
-    @Test fun viewer() = picture("viewer", dark = true) { Viewer("T2 Pro 5G", null, true, true, false, {}, {}, {}, {}) }
+    @Test fun cameraSettings() = picture("camera-settings", dark = true) {
+        val lenses = listOf(CameraLens("0", "Back", "back", 0.6f, 8f, true), CameraLens("1", "Front", "front", 1f, 4f, false))
+        val state = CameraState(
+            lenses, "0", -4f, 4f, 0.5f, listOf("auto", "daylight", "cloudy", "incandescent", "fluorescent"), true, 65_000u,
+            USUAL_CAMERA, "",
+        )
+        Surface { CameraSettings(CameraRemote(state, true, USUAL_CAMERA), true) {} }
+    }
+
+    @Test fun callBubble() = picture("call-bubble") {
+        Box(Modifier.fillMaxSize().padding(24.dp)) { CallBubble(talking, talking.calls.first(), { _, _ -> }, {}, {}, {}, {}) }
+    }
+
+    @Test fun callOnAnotherPhone() = picture("call-elsewhere") {
+        Scaffold { insets ->
+            CallScreen(
+                talking.copy(takenBy = "tablet"), book, "", {}, Modifier.fillMaxSize().padding(insets),
+                mapOf("c" to "Study PC"), "p", "T2 Pro 5G", tools = tools,
+            )
+        }
+    }
+
+    @Test fun viewer() = picture("viewer", dark = true) { Viewer("T2 Pro 5G", null, true, true, null, {}, true, false, false, {}, {}, {}, {}) }
     @Test fun quiet() = picture("devices-quiet") { Devices(listOf(phone.copy(isQuiet = true))) }
 
     @Test fun through() = picture("devices-through") {
@@ -528,7 +559,7 @@ open class ScreensTest {
                     ListRow(index, TransferState.entries.size) {
                         TransferRow(
                             Transfer("$index", "p", "Holiday video $index.mp4", index % 2 == 0, state, 90_000_000u, 40_000_000u, null, null),
-                            "T2 Pro 5G", null,
+                            "T2 Pro 5G", null, Speed(12_400_000, 4),
                         )
                     }
                 }

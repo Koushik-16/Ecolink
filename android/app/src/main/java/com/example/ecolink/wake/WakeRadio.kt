@@ -63,17 +63,31 @@ class WakeRadio @Inject constructor(@ApplicationContext private val context: Con
      */
     fun listen() {
         val scanner = adapter?.bluetoothLeScanner
-        if (!isAllowed || scanner == null) return
+        // While Bluetooth is off, some devices keep a part of it on that only the system may use.
+        if (!isAllowed || scanner == null || adapter?.isEnabled != true) return
         val magic = byteArrayOf('E'.code.toByte(), 'L'.code.toByte(), 1)
         val filter = ScanFilter.Builder().setManufacturerData(COMPANY_ID, magic).build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
-        scanner.stopScan(scanIntent())
-        val error = scanner.startScan(listOf(filter), settings, scanIntent())
-        if (error != 0) Log.w(TAG, "Not listening for wake-up calls, error $error")
+        ifOn {
+            scanner.stopScan(scanIntent())
+            val error = scanner.startScan(listOf(filter), settings, scanIntent())
+            if (error != 0) Log.w(TAG, "Not listening for wake-up calls, error $error")
+        }
     }
 
     fun stopListening() {
-        if (isAllowed) adapter?.bluetoothLeScanner?.stopScan(scanIntent())
+        if (isAllowed && adapter?.isEnabled == true) ifOn { adapter.bluetoothLeScanner?.stopScan(scanIntent()) }
+    }
+
+    /** Bluetooth can be turned off at any moment. Once it is on again, [listen] is called again. */
+    private fun ifOn(action: () -> Unit) {
+        try {
+            action()
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Bluetooth is just being turned off", e)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Bluetooth is just being turned off", e)
+        }
     }
 
     // Mutable, because Android adds the scan results to it.

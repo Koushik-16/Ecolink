@@ -1,5 +1,6 @@
 package com.example.ecolink.streams
 
+import android.Manifest
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,21 +14,36 @@ import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
 import com.example.ecolink.MainActivity
 import com.example.ecolink.R
+import com.example.ecolink.calls.CallCenter
+import com.example.ecolink.calls.isTalking
+import com.example.ecolink.core.CameraCapture
+import com.example.ecolink.core.CameraState
 import com.example.ecolink.core.CoreException
+import com.example.ecolink.core.StreamAction
 import com.example.ecolink.core.StreamKind
+import com.example.ecolink.files.TransferCenter
 import com.example.ecolink.link.LinkManager
+import com.example.ecolink.ui.setup.isGranted
 import dagger.hilt.android.AndroidEntryPoint
+import java.io.File
 import java.io.IOException
 import javax.inject.Inject
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /** Runs live streams, with the notification and service types Android demands for each. */
 @AndroidEntryPoint
 class StreamService : LifecycleService() {
     @Inject lateinit var center: StreamCenter
     @Inject lateinit var link: LinkManager
+    @Inject lateinit var calls: CallCenter
+    @Inject lateinit var transfers: TransferCenter
 
     /** Changed only on the main thread. */
     private val shares = mutableMapOf<StreamKey, Share>()
@@ -51,6 +67,11 @@ class StreamService : LifecycleService() {
         center.service = this
         fastWifi.acquire()
         route = SoundRoute(this)
+        lifecycleScope.launch {
+            combine(calls.own, calls.others) { own, others ->
+                own.isTalking to others.filterValues { it.isTalking }.keys
+            }.distinctUntilChanged().collect { (here, elsewhere) -> route.setCalls(here, elsewhere) }
+        }
     }
 
     override fun onDestroy() {
@@ -103,6 +124,21 @@ class StreamService : LifecycleService() {
             chooseSound()
         }
 
+    /** A photo or a video with the camera that is shared. */
+    fun capture(key: StreamKey, wish: CameraCapture) =
+        mainExecutor.execute { (shares[key] as? CameraShare)?.capture(wish) }
+
+    private fun host(key: StreamKey) = object : CameraHost {
+        override fun tell(state: CameraState) = center.tell(key.deviceId, key.kind, StreamAction.CameraState(state))
+
+        override fun save(file: File) {
+            transfers.send(key.deviceId, listOf(FileProvider.getUriForFile(applicationContext, "$packageName.files", file)))
+        }
+
+        override val canRecordSound: Boolean
+            get() = isGranted(Manifest.permission.RECORD_AUDIO) && !route.isAnyoneCalling
+    }
+
     /** Again whenever a stream starts, ends or changes. */
     private fun chooseSound() = route.update(center.running.value.filterKeys { it in shares })
 
@@ -115,18 +151,21 @@ class StreamService : LifecycleService() {
         if (key.incoming) {
             val (id, info) = center.arrived.remove(key) ?: throw IOException("The stream is gone")
             val stream = link.current?.takeStream(id) ?: throw IOException("The stream is gone")
-            share = SoundPlayer(stream, info, route, onEnded)
+            share = SoundPlayer(stream, info, route, key.deviceId, onEnded)
             return share
         }
         val openStream: OpenStream = { info ->
             (link.current ?: throw CoreException.Stopped()).openStream(key.deviceId, key.kind, info)
         }
+        val target = center.target(key)
         share = when (key.kind) {
             StreamKind.SCREEN ->
-                ScreenShare(this, projection(key.kind, consent), center.initial(key).options, openStream, onEnded)
-            StreamKind.CAMERA -> CameraShare(this, this, center.initial(key).options, openStream, onEnded)
-            StreamKind.MICROPHONE -> AudioShare.microphone(route, openStream, onEnded)
-            StreamKind.SYSTEM_AUDIO -> AudioShare.playback(projection(key.kind, consent), route, openStream, onEnded)
+                ScreenShare(this, projection(key.kind, consent), center.initial(key).options, target, openStream, onEnded)
+            StreamKind.CAMERA ->
+                CameraShare(this, this, center.initial(key).options, host(key), target, openStream, onEnded)
+            StreamKind.MICROPHONE -> AudioShare.microphone(route, target, openStream, onEnded)
+            StreamKind.SYSTEM_AUDIO -> 
+                AudioShare.playback(projection(key.kind, consent), route, target, openStream, onEnded)
         }
         return share
     }
@@ -177,14 +216,14 @@ class StreamService : LifecycleService() {
         if (shares.isEmpty()) stopSelf() else goForeground(shares.keys)
     }
 
-    private val StreamKey.usesProjection: Boolean
-        get() = !incoming && (kind == StreamKind.SCREEN || kind == StreamKind.SYSTEM_AUDIO)
-
     private fun goForeground(keys: Set<StreamKey>) {
         val types = keys.fold(0) { types, key ->
             types or when {
                 key.incoming -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                 key.usesProjection -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                // Videos have sound, if the user allows it.
+                key.kind == StreamKind.CAMERA && isGranted(Manifest.permission.RECORD_AUDIO) ->
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 key.kind == StreamKind.CAMERA -> ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
                 else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }

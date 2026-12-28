@@ -60,6 +60,7 @@ import com.example.ecolink.calls.DialerSettings
 import com.example.ecolink.calls.DialerValues
 import com.example.ecolink.calls.groupCalls
 import com.example.ecolink.calls.matches
+import com.example.ecolink.calls.callInput
 import com.example.ecolink.core.CallInput
 import com.example.ecolink.core.ContactInfo
 import com.example.ecolink.core.PhoneBookInfo
@@ -129,7 +130,7 @@ internal fun Dialer(
                 when {
                     key == '0' -> text += "+"
                     text.isNotEmpty() -> text += key
-                    key == '1' -> onInput(CallInput("voicemail", "", ""))
+                    key == '1' -> onInput(callInput("voicemail", "", ""))
                     number != null -> onDial(number)
                     key in '2'..'9' -> Toast.makeText(context, noNumber.format(key), Toast.LENGTH_SHORT).show()
                 }

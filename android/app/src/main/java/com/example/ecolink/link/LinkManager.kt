@@ -20,6 +20,7 @@ import com.example.ecolink.BuildConfig
 import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.DeviceInfo
 import com.example.ecolink.core.DeviceKind
+import com.example.ecolink.core.DisconnectReason
 import com.example.ecolink.core.FeatureMessage
 import com.example.ecolink.core.Node
 import com.example.ecolink.core.NodeConfig
@@ -78,13 +79,24 @@ class LinkManager @Inject constructor(
     // Runs start and stop requests in the order they were made.
     private val inOrder = Dispatchers.IO.limitedParallelism(1)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    private val events = Channel<NodeEvent>(Channel.UNLIMITED)
+    private val events = Channel<() -> Unit>(Channel.UNLIMITED)
 
     @Volatile
     private var node: Node? = null
 
     private val _state = MutableStateFlow(LinkState(off = choices.values.value.off))
     val state: StateFlow<LinkState> = _state.asStateFlow()
+
+    private val _shown = MutableStateFlow(_state.value)
+
+    /** The same for the screen, which does not change when a connection is back within a few seconds. */
+    val shown: StateFlow<LinkState> = _shown.asStateFlow()
+
+    /** Connections that broke off and may come back at once: device and what happens if they do not. */
+    private val lost = ConcurrentHashMap<String, Job>()
+
+    /** Whether the connection to a device is gone, but only since a few seconds. */
+    fun isJustLost(deviceId: String) = lost.containsKey(deviceId)
 
     private val _paired = MutableSharedFlow<PeerRecord>(extraBufferCapacity = 4)
 
@@ -100,6 +112,7 @@ class LinkManager @Inject constructor(
         override fun onAvailable(network: Network) = retryNow()
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
             localNetwork.found(network, properties)
+            bluetooth.isUrgent = false
             chooseNetwork()
             retryNow()
         }
@@ -107,6 +120,7 @@ class LinkManager @Inject constructor(
         override fun onLost(network: Network) {
             localNetwork.lost(network)
             chooseNetwork()
+            bluetooth.isUrgent = localNetwork.isEmpty
             retryNow()
             bluetooth.retryNow()
         }
@@ -162,7 +176,18 @@ class LinkManager @Inject constructor(
 
     init {
         // One consumer keeps events in order and off the core's own threads.
-        scope.launch { for (event in events) handle(event) }
+        scope.launch {
+            for (event in events) {
+                try {
+                    event()
+                } catch (e: Exception) {
+                    // Without this, one bad event would silence the whole app.
+                    Log.e(TAG, "An event could not be handled", e)
+                }
+                _shown.update { _state.value.steady(it, lost.keys) }
+            }
+        }
+        scope.launch { state.collect { new -> _shown.update { new.steady(it, lost.keys) } } }
         scope.launch { watch() }
         scope.launch {
             choices.values.map { it.off }.distinctUntilChanged().collect { off ->
@@ -223,6 +248,8 @@ class LinkManager @Inject constructor(
             lifecycle.withLock {
                 val stopping = node ?: return@withLock
                 node = null
+                lost.values.forEach(Job::cancel)
+                lost.clear()
                 bluetooth.stop()
                 connectivity.unregisterNetworkCallback(networkCallback)
                 localNetwork.clear()
@@ -307,7 +334,7 @@ class LinkManager @Inject constructor(
         ).withPaused(store.paused)
         val listener = object : NodeListener {
             override fun onEvent(event: NodeEvent) {
-                events.trySend(event)
+                events.trySend { handle(event) }
             }
         }
         val started = Node.start(config, saved.identity, saved.peers, listener)
@@ -330,7 +357,9 @@ class LinkManager @Inject constructor(
             screenReceiver, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED,
         )
         val missing = state.map { all -> all.devices.any { !it.isConnected && !it.isPaused } }.distinctUntilChanged()
-        bluetooth.start(scope, started, missing)
+        bluetooth.start(scope, started, missing) {
+            state.value.devices.filter { !it.isConnected && !it.isPaused }.map { it.peer.name }.toSet()
+        }
         listenForCalls()
     }
 
@@ -338,7 +367,11 @@ class LinkManager @Inject constructor(
         when (event) {
             is NodeEvent.SessionUp -> heard[event.deviceId] = SystemClock.uptimeMillis()
             is NodeEvent.Latency -> heard[event.deviceId] = SystemClock.uptimeMillis()
-            is NodeEvent.SessionDown -> heard -= event.deviceId
+            is NodeEvent.SessionDown -> {
+                heard -= event.deviceId
+                // Before the state changes, so that the screen never shows it as away in between.
+                if (event.reason == DisconnectReason.LOST) waitFor(event) else lost.remove(event.deviceId)?.cancel()
+            }
             else -> Unit
         }
         if (isTurnedOff(event)) return
@@ -363,9 +396,29 @@ class LinkManager @Inject constructor(
             }
             else -> Unit
         }
+        when (event) {
+            is NodeEvent.SessionUp -> lost.remove(event.deviceId)?.cancel()
+            is NodeEvent.PeerRemoved -> lost.remove(event.deviceId)?.cancel()
+            is NodeEvent.SessionDown -> if (lost.containsKey(event.deviceId)) {
+                // The others only hear of it if the device does not come back soon.
+                everyFeature { it.onLost(event.deviceId) }
+                return
+            }
+            else -> Unit
+        }
         everyFeature { it.onEvent(event) }
         if (event is NodeEvent.SessionUp) everyFeature { it.onConnected(event.deviceId) }
         if (event is NodeEvent.SessionUp || event is NodeEvent.Status) tellFeatures(old, _state.value)
+    }
+
+    /** Reports later that the device is away, unless it is back by then. */
+    private fun waitFor(event: NodeEvent.SessionDown) {
+        val waiting = scope.launch {
+            delay(LOST_MS)
+            // Back in the queue, so that it cannot overtake a new connection.
+            events.trySend { if (lost.remove(event.deviceId) != null) everyFeature { it.onEvent(event) } }
+        }
+        lost.put(event.deviceId, waiting)?.cancel()
     }
 
     private inline fun everyFeature(action: (Feature) -> Unit) {
@@ -473,6 +526,9 @@ class LinkManager @Inject constructor(
         /** Devices send something every 4 seconds, and the core reports it every 3 seconds. */
         const val QUIET_MS = 12_000L
         const val CHECK_ROUNDS = 5
+
+        /** Most connections that break off are back by then, for example after a change of the network. */
+        const val LOST_MS = 4_000L
         val PORT: UShort = 47800u
     }
 }

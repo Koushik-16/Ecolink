@@ -22,6 +22,7 @@ import com.example.ecolink.R
 import com.example.ecolink.calls.CallCenter
 import com.example.ecolink.calls.DialerSettings
 import com.example.ecolink.calls.UnknownCallers
+import com.example.ecolink.calls.callInput
 import com.example.ecolink.core.CallInput
 import com.example.ecolink.ui.Group
 import com.example.ecolink.ui.Hint
@@ -88,7 +89,7 @@ internal fun DialerOptions(settings: DialerSettings, center: CallCenter) {
             Item(
                 number, icon = R.drawable.ic_block,
                 trailing = {
-                    TextButton(onClick = { center.run(CallInput("unblock", "", number)) }) {
+                    TextButton(onClick = { center.run(callInput("unblock", "", number)) }) {
                         Text(stringResource(R.string.calls_unblock))
                     }
                 },

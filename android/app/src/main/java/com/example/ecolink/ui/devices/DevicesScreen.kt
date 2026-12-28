@@ -81,8 +81,10 @@ import com.example.ecolink.core.CoreException
 import com.example.ecolink.core.DeviceKind
 import com.example.ecolink.core.PeerRecord
 import com.example.ecolink.core.StreamKind
+import com.example.ecolink.files.Speed
 import com.example.ecolink.files.TransferCenter
 import com.example.ecolink.files.progress
+import com.example.ecolink.files.total
 import com.example.ecolink.link.Background
 import com.example.ecolink.link.LinkManager
 import com.example.ecolink.link.LinkState
@@ -132,9 +134,10 @@ class DevicesViewModel @Inject constructor(
     val background: Background,
     val problems: ProblemFinder,
 ) : ViewModel() {
-    val state = link.state
+    val state = link.shown
     val ownKind get() = link.ownKind
     val progress = transfers.transfers.map { it.progress() }
+    val speed = combine(transfers.transfers, transfers.speeds) { all, speeds -> speeds.total(all) }
     internal val traffic = combine(transfers.transfers, streams.running, streams.pictures) { files, running, pictures ->
         trafficOf(files, running.keys + pictures.keys)
     }.distinctUntilChanged()
@@ -227,6 +230,7 @@ fun DevicesScreen(
         }
     }
     val progress by model.progress.collectAsStateWithLifecycle(0 to 0f)
+    val speed by model.speed.collectAsStateWithLifecycle(null)
     val traffic by model.traffic.collectAsStateWithLifecycle(emptyMap())
     val problems by model.problems.problems.collectAsStateWithLifecycle()
     LifecycleResumeEffect(Unit) {
@@ -268,7 +272,7 @@ fun DevicesScreen(
     DevicesContent(
         state, model.ownKind, messages, onScan, onShowCode, onOpen, actions,
         problems, onHide = model.problems::hide, onFix = rememberFix { model.background.ask(context) },
-        progress = progress,
+        progress = progress, speed = speed,
         traffic = traffic,
         onPhone = { context.startActivity(CallActivity.dialer(context)) }.takeIf { model.canCall(state) },
     )
@@ -367,6 +371,7 @@ internal fun DevicesContent(
     onHide: (Problem) -> Unit = {},
     onFix: (Problem) -> Unit = {},
     progress: Pair<Int, Float> = 0 to 0f,
+    speed: Speed? = null,
     traffic: Map<String, Traffic> = emptyMap(),
     /** Opens the phone app, if this device or a connected one can call. */
     onPhone: (() -> Unit)? = null,
@@ -448,7 +453,7 @@ internal fun DevicesContent(
             }
             if (progress.first > 0) {
                 item(span = whole) {
-                    Group { Progress(progress.first, progress.second) { onOpen(Page.Transfers) } }
+                    Group { Progress(progress.first, progress.second, speed) { onOpen(Page.Transfers) } }
                 }
             }
             items(state.devices, key = { it.peer.deviceId }) { DeviceCard(it, actions) }

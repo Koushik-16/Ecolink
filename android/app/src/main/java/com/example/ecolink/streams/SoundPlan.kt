@@ -27,10 +27,10 @@ fun soundPlan(
     )
 }
 
-/** Peak of 16-bit little-endian sound, from 0 to 1. */
-fun peak(data: ByteArray): Float {
+/** Peak of little-endian sound, from 0 to 1. Of 24 bits, the upper 16 are enough. */
+fun peak(data: ByteArray, bytesPerSample: Int = 2): Float {
     var highest = 0
-    for (i in 0 until data.size - 1 step 2) highest = maxOf(highest, kotlin.math.abs(sample(data, i)))
+    for (i in bytesPerSample - 2 until data.size - 1 step bytesPerSample) highest = maxOf(highest, kotlin.math.abs(sample(data, i)))
     return highest / 32768f
 }
 

@@ -39,7 +39,7 @@ class TransferNotification @Inject constructor(@ApplicationContext private val c
         )
     }
 
-    fun show(transfers: List<Transfer>) {
+    fun show(transfers: List<Transfer>, speeds: Map<String, Speed>) {
         val running = transfers.filter { it.state == TransferState.RUNNING }
         val now = SystemClock.elapsedRealtime()
         // Android ignores apps that update more often.
@@ -62,7 +62,8 @@ class TransferNotification @Inject constructor(@ApplicationContext private val c
         val percent = if (total > 0) (done * 100 / total).toInt() else 0
         notifications.notify(
             RUNNING,
-            builder(title).setProgress(100, percent, false).setOngoing(true).setOnlyAlertOnce(true).build(),
+            builder(title).setContentText(speeds.total(running)?.text(context)).setProgress(100, percent, false)
+                .setOngoing(true).setOnlyAlertOnce(true).build(),
         )
     }
 

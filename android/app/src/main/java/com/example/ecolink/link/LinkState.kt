@@ -90,6 +90,15 @@ data class LinkState(
         return copy(devices = devices.map { it.copy(isQuiet = isQuiet(it)) })
     }
 
+    /** For the eye: devices in [justLost] still look as they did in [before], because most are back at once. */
+    fun steady(before: LinkState, justLost: Set<String>): LinkState = if (justLost.isEmpty()) this else copy(
+        devices = devices.map { device ->
+            val old = before.devices.find { it.peer.deviceId == device.peer.deviceId && it.isConnected }
+            if (device.isConnected || old == null || device.peer.deviceId !in justLost) device
+            else old.copy(peer = device.peer, label = device.label, isQuiet = true)
+        }
+    )
+
     /** Fills in what depends on all devices together. */
     private fun completed() = copy(
         devices = devices.withLabels().let { all ->

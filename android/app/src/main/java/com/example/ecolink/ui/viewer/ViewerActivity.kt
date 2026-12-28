@@ -1,10 +1,16 @@
 package com.example.ecolink.ui.viewer
 
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.util.Rational
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -66,6 +72,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -74,9 +81,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.ecolink.R
+import com.example.ecolink.core.CameraCapture
 import com.example.ecolink.core.FeatureMessage
 import com.example.ecolink.core.PointerInput
 import com.example.ecolink.core.StreamAction
@@ -85,7 +94,9 @@ import com.example.ecolink.link.LinkManager
 import com.example.ecolink.streams.Picture
 import com.example.ecolink.streams.StreamCenter
 import com.example.ecolink.streams.StreamKey
+import com.example.ecolink.streams.USUAL_CAMERA
 import com.example.ecolink.streams.VideoPlayer
+import com.example.ecolink.ui.FastWifi
 import com.example.ecolink.ui.isShort
 import com.example.ecolink.ui.theme.EcolinkTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -93,6 +104,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Shows the screen or camera of another device, and controls it where that device allows it. */
 @AndroidEntryPoint
@@ -103,6 +115,9 @@ class ViewerActivity : ComponentActivity() {
 
     /** Belongs to the picture, unless it was already playing before. */
     private var ownsSound = false
+
+    /** Only the picture in a small window, while the user does something else. */
+    private var isSmall by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -125,20 +140,31 @@ class ViewerActivity : ComponentActivity() {
         }
         ownsSound = savedInstanceState?.getBoolean(OWNS_SOUND) ?: false
         if (savedInstanceState == null && key !in streams.pictures.value) streams.request(key)
+        addOnPictureInPictureModeChangedListener { isSmall = it.isInPictureInPictureMode }
         lifecycleScope.launch { watchForEnd() }
         lifecycleScope.launch { watchForRefusal() }
         if (kind == StreamKind.SCREEN && savedInstanceState == null) lifecycleScope.launch { addSound() }
         setContent {
+            FastWifi(unbuffered = true)
             val pictures by streams.pictures.collectAsStateWithLifecycle()
-            val state by link.state.collectAsStateWithLifecycle()
+            val state by link.shown.collectAsStateWithLifecycle()
             val running by streams.running.collectAsStateWithLifecycle()
+            val cameras by streams.cameras.collectAsStateWithLifecycle()
             val other = state.devices.find { it.peer.deviceId == device }
+            val camera = if (kind != StreamKind.CAMERA) null else rememberCameraRemote(
+                cameras[device], isFull = "camera_control" in other?.features.orEmpty(),
+                options = streams.initial(key).options.camera ?: USUAL_CAMERA,
+            ) { streams.controlCamera(device, it) }
             EcolinkTheme(darkTheme = true) {
                 Viewer(
                     name = other?.label.orEmpty(),
                     picture = pictures[key],
                     canTouch = kind == StreamKind.SCREEN && "input" in other?.features.orEmpty(),
+                    isLive = "live_touch" in other?.features.orEmpty(),
+                    camera = camera,
+                    onCapture = { streams.tell(device, kind, StreamAction.Capture(it)) },
                     isScreen = kind == StreamKind.SCREEN,
+                    isSmall = isSmall,
                     sound = (sound in running).takeIf { "system_audio" in other?.features.orEmpty() },
                     onSound = {
                         ownsSound = sound !in running
@@ -172,7 +198,12 @@ class ViewerActivity : ComponentActivity() {
         var wasShown = false
         streams.pictures.collect { pictures ->
             val isShown = key in pictures
-            if (wasShown && !isShown) finish()
+            if (wasShown && !isShown) {
+                // The connection is lost: the picture goes on by itself if it comes back soon.
+                val isBack = streams.mayComeBack(key.deviceId) &&
+                    withTimeoutOrNull(COME_BACK_MS) { streams.pictures.first { key in it } } != null
+                if (!isBack) finish()
+            }
             wasShown = isShown
         }
     }
@@ -185,10 +216,36 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    /** The picture goes on in a small window, so that everything else can be used at the same time. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val info = streams.pictures.value[key]?.info ?: return
+        if (isInPictureInPictureMode || !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        val turned = info.rotation == 90u || info.rotation == 270u
+        val (width, height) = if (turned) info.height to info.width else info.width to info.height
+        val shape = Rational(width.toInt(), height.toInt())
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(if (shape > WIDEST) WIDEST else if (shape < NARROWEST) NARROWEST else shape)
+            .build()
+        try {
+            enterPictureInPictureMode(params)
+        } catch (e: IllegalStateException) {
+            // The user can forbid it in the settings. Then the picture ends in onStop.
+            Log.i("Viewer", "No small window", e)
+        }
+    }
+
     /** Nobody looks any more, so nothing is sent any more. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) finish()
+        val isSeen = isInPictureInPictureMode && getSystemService(PowerManager::class.java).isInteractive
+        if (!isChangingConfigurations && !isSeen) finish()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // The small window was closed, not made large again.
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) finish()
     }
 
     override fun onDestroy() {
@@ -202,11 +259,17 @@ class ViewerActivity : ComponentActivity() {
         private const val DEVICE = "device"
         private const val KIND = "kind"
         private const val OWNS_SOUND = "owns_sound"
+        private const val COME_BACK_MS = 20_000L
+
+        // What Android accepts for a small window.
+        private val WIDEST = Rational(239, 100)
+        private val NARROWEST = Rational(100, 239)
 
         fun intent(context: Context, deviceId: String, kind: StreamKind): Intent =
             Intent(context, ViewerActivity::class.java)
-                .setAction("$deviceId/$kind") // Makes each one a separate PendingIntent.
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Each picture has a window of its own, so that several can be seen at once.
+                .setData(Uri.fromParts("ecolink-view", "$deviceId/$kind", null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
                 .putExtra(DEVICE, deviceId).putExtra(KIND, kind.ordinal)
     }
 }
@@ -220,7 +283,13 @@ internal fun Viewer(
     name: String,
     picture: Picture?,
     canTouch: Boolean,
+    /** The device follows the finger, and does not wait until it is lifted. */
+    isLive: Boolean,
+    camera: CameraRemote?,
+    onCapture: (CameraCapture) -> Unit,
     isScreen: Boolean,
+    /** Without any buttons, because a small window cannot be touched. */
+    isSmall: Boolean,
     sound: Boolean?,
     onSound: () -> Unit,
     onInput: (PointerInput) -> Unit,
@@ -229,13 +298,26 @@ internal fun Viewer(
 ) {
     var typing by remember { mutableStateOf(false) }
     var isFull by rememberSaveable { mutableStateOf(false) }
+    var isAdjusting by rememberSaveable { mutableStateOf(false) }
+    var hasVideoSound by rememberSaveable { mutableStateOf(true) }
     val short = isShort
+    val context = LocalContext.current
+    val problem = camera?.state?.problem.orEmpty()
+    LaunchedEffect(camera?.state) {
+        if (problem.isNotEmpty()) Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
+    }
     val video: @Composable (Modifier) -> Unit = { size ->
         Box(size, Alignment.Center) {
             if (picture == null) Waiting(name) else key(picture.id) {
-                Video(picture, onKeyFrame, if (canTouch) onInput else null)
+                val touch = when {
+                    canTouch && isLive -> Modifier.pointerInput(picture.id) { liveTouches(onInput) }
+                    canTouch -> Modifier.pointerInput(picture.id) { touches(onInput) }
+                    camera != null -> Modifier.cameraTouches(camera)
+                    else -> Modifier
+                }
+                Video(picture, onKeyFrame, touch)
             }
-            if (isFull) {
+            if (isFull && !isSmall) {
                 // Small and see-through: it lies over the picture.
                 FilledIconButton(
                     onClick = { isFull = false },
@@ -246,6 +328,13 @@ internal fun Viewer(
     }
     val typingBar: @Composable () -> Unit = {
         if (typing) TypingBar(onInput) { typing = false }
+        if (camera != null && isAdjusting) CameraSettings(camera, hasVideoSound) { hasVideoSound = it }
+        camera?.let { recordingTime(it.state) }?.let { time ->
+            Text(
+                "● $time", color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(4.dp),
+            )
+        }
         if (isScreen && picture != null && !canTouch) {
             Text(
                 stringResource(R.string.viewer_watch_only), textAlign = TextAlign.Center,
@@ -260,6 +349,32 @@ internal fun Viewer(
             BarButton(R.drawable.ic_home, R.string.viewer_home) { onInput(input("home")) }
             BarButton(R.drawable.ic_recents, R.string.viewer_recents) { onInput(input("recents")) }
             BarButton(R.drawable.ic_keyboard, R.string.viewer_type, typing) { typing = !typing }
+        }
+        if (camera != null && picture != null) {
+            val isRecording = camera.state.recordingMs != null
+            if (camera.state.cameras.size > 1 && !isRecording) {
+                BarButton(R.drawable.ic_sync, R.string.camera_switch) { camera.switch() }
+            }
+            if (camera.lens?.torch == true) {
+                BarButton(R.drawable.ic_light, R.string.option_light, camera.wish.torch) {
+                    camera.wish = camera.wish.copy(torch = !camera.wish.torch)
+                }
+            }
+            if (camera.canCapture) {
+                BarButton(R.drawable.ic_shutter, R.string.camera_photo) {
+                    onCapture(CameraCapture("photo", false))
+                    Toast.makeText(context, R.string.camera_photo_sent, Toast.LENGTH_SHORT).show()
+                }
+            }
+            if (camera.canCapture && camera.state.canRecord) {
+                val icon = if (isRecording) R.drawable.ic_stop else R.drawable.ic_record
+                val title = if (isRecording) R.string.camera_video_stop else R.string.camera_video
+                BarButton(icon, title, isRecording) {
+                    onCapture(CameraCapture(if (isRecording) "stop_video" else "start_video", hasVideoSound))
+                    if (isRecording) Toast.makeText(context, R.string.camera_video_sent, Toast.LENGTH_SHORT).show()
+                }
+            }
+            BarButton(R.drawable.ic_controls, R.string.camera_settings, isAdjusting) { isAdjusting = !isAdjusting }
         }
         if (sound != null) BarButton(R.drawable.ic_volume, R.string.streams_sound, sound, onSound)
         if (picture != null) {
@@ -278,9 +393,9 @@ internal fun Viewer(
             Row(page) {
                 Column(Modifier.weight(1f)) {
                     video(Modifier.weight(1f).fillMaxWidth())
-                    if (!isFull) typingBar()
+                    if (!isFull && !isSmall) typingBar()
                 }
-                if (!isFull) {
+                if (!isFull && !isSmall) {
                     Column(
                         Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp),
                         Arrangement.Center,
@@ -290,7 +405,7 @@ internal fun Viewer(
         } else {
             Column(page) {
                 video(Modifier.weight(1f).fillMaxWidth())
-                if (isFull) return@Column
+                if (isFull || isSmall) return@Column
                 typingBar()
                 FlowRow(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly) { buttons() }
             }
@@ -328,11 +443,10 @@ private fun Waiting(name: String) {
 }
 
 @Composable
-private fun Video(picture: Picture, onKeyFrame: () -> Unit, onInput: ((PointerInput) -> Unit)?) {
+private fun Video(picture: Picture, onKeyFrame: () -> Unit, touch: Modifier) {
     val info = picture.info
     val turned = info.rotation == 90u || info.rotation == 270u
     val shape = info.width.toFloat() / info.height.toFloat().coerceAtLeast(1f)
-    val touch = if (onInput == null) Modifier else Modifier.pointerInput(picture.id) { touches(onInput) }
     AndroidExternalSurface(Modifier.aspectRatio(if (turned) 1 / shape else shape).then(touch)) {
         onSurface { surface, _, _ ->
             val player = try {
@@ -350,6 +464,35 @@ private fun Video(picture: Picture, onKeyFrame: () -> Unit, onInput: ((PointerIn
         }
     }
 }
+
+/** Sends every movement of the finger at once, but no more often than a screen shows it. */
+private suspend fun PointerInputScope.liveTouches(onInput: (PointerInput) -> Unit) = awaitEachGesture {
+    val down = awaitFirstDown()
+    var last = down
+    var sent = down.uptimeMillis
+    fun send(action: String) {
+        val at = Offset(
+            (last.position.x / size.width).coerceIn(0f, 1f), (last.position.y / size.height).coerceIn(0f, 1f),
+        )
+        sent = last.uptimeMillis
+        onInput(input(action, at, ms = last.uptimeMillis - down.uptimeMillis))
+    }
+    send("touch_down")
+    try {
+        while (true) {
+            val change = awaitPointerEvent().changes.find { it.id == down.id } ?: break
+            last = change
+            change.consume()
+            if (!change.pressed) break
+            if (change.uptimeMillis - sent >= LIVE_MS) send("touch_move")
+        }
+    } finally {
+        // Also when the picture is gone: the finger must not stay on the other screen.
+        send("touch_up")
+    }
+}
+
+private const val LIVE_MS = 8L
 
 /** Turns each touch into a tap, a long press or a swipe, with positions from 0 to 1. */
 private suspend fun PointerInputScope.touches(onInput: (PointerInput) -> Unit) = awaitEachGesture {

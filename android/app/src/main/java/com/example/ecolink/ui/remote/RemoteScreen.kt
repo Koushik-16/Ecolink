@@ -76,6 +76,7 @@ import com.example.ecolink.remote.Modifier as HeldKey
 import com.example.ecolink.remote.combination
 import com.example.ecolink.remote.typed
 import com.example.ecolink.ui.BackBar
+import com.example.ecolink.ui.FastWifi
 import com.example.ecolink.ui.device.deviceViewModel
 import com.example.ecolink.ui.isNarrow
 import com.example.ecolink.ui.isShort
@@ -96,6 +97,7 @@ fun RemoteScreen(id: String, onClose: () -> Unit) {
     val model = deviceViewModel(id)
     val device by model.device.collectAsStateWithLifecycle(null)
     val view = LocalView.current
+    FastWifi()
     DisposableEffect(view) {
         // During a talk nobody touches the screen for minutes.
         view.keepScreenOn = true

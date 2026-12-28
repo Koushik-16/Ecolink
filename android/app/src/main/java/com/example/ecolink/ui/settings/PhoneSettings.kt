@@ -144,7 +144,10 @@ internal fun CallSettings(center: CallCenter) {
     val contacts = live(onChange = refresh) { context.isGranted(Manifest.permission.READ_CONTACTS) }
     val recentCalls = live(onChange = refresh) { PhoneBook.RECENT_CALLS.all(context::isGranted) }
     val phoneApp = live(onChange = refresh) { center.isPhoneApp }
-    val askCalls = rememberPermissionRequest(*CallCenter.PERMISSIONS.toTypedArray()) {}
+    // Without contacts and the call list, other devices could only show an unknown number.
+    val callerNames = listOf(Manifest.permission.READ_CONTACTS) +
+        if (booleanResource(R.bool.asks_for_recent_calls)) PhoneBook.RECENT_CALLS else emptyList()
+    val askCalls = rememberPermissionRequest(*(CallCenter.PERMISSIONS + callerNames).toTypedArray()) {}
     val askContacts = rememberPermissionRequest(Manifest.permission.READ_CONTACTS) {}
     val askRecentCalls = rememberPermissionRequest(*PhoneBook.RECENT_CALLS.toTypedArray()) {}
     // Android grants the call list together with the role.

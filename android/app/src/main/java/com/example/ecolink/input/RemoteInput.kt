@@ -19,12 +19,17 @@ import com.example.ecolink.core.PointerInput
 import com.example.ecolink.core.StreamKind
 import com.example.ecolink.link.Feature
 import com.example.ecolink.link.LinkManager
+import com.example.ecolink.link.backgroundScope
 import com.example.ecolink.streams.StreamCenter
 import com.example.ecolink.streams.StreamKey
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /** Lets the PC control this device, but only while the user shares the screen with it. */
 @Singleton
@@ -48,7 +53,18 @@ class RemoteInput @Inject constructor(
 
     val isAllowed: Boolean get() = service != null
 
-    override val abilities: Set<String> get() = if (isAllowed) setOf("input") else emptySet()
+    /** The device that has touched the screen last. */
+    @Volatile
+    private var toucher = ""
+
+    init {
+        backgroundScope(Dispatchers.Default, "RemoteInput").launch {
+            streams.running.map { StreamKey(toucher, StreamKind.SCREEN) in it }.distinctUntilChanged()
+                .collect { isShared -> if (!isShared) release() }
+        }
+    }
+
+    override val abilities: Set<String> get() = if (isAllowed) setOf("input", "live_touch") else emptySet()
 
     fun attach(new: RemoteInputService?) {
         service = new
@@ -59,7 +75,17 @@ class RemoteInput @Inject constructor(
         val input = ((event as? NodeEvent.Message)?.message as? FeatureMessage.PointerInput)?.v1 ?: return
         if (StreamKey(event.deviceId, StreamKind.SCREEN) !in streams.running.value) return
         val target = service ?: return
+        toucher = event.deviceId
         target.mainExecutor.execute { target.run(input) }
+    }
+
+    override fun onLost(deviceId: String) {
+        if (deviceId == toucher) release()
+    }
+
+    /** Nobody would lift the finger any more. */
+    private fun release() {
+        service?.let { it.mainExecutor.execute(it::release) }
     }
 }
 
@@ -70,10 +96,18 @@ class RemoteInputService : AccessibilityService() {
 
     private val waiting = ArrayDeque<GestureDescription>()
     private var isBusy = false
+    private val live = LiveTouch()
+
+    /** The part of a live touch that Android has repeated last. */
+    private var stroke: StrokeDescription? = null
 
     private val callback = object : GestureResultCallback() {
         override fun onCompleted(gesture: GestureDescription?) = next()
-        override fun onCancelled(gesture: GestureDescription?) = next()
+
+        override fun onCancelled(gesture: GestureDescription?) {
+            live.cancelled()
+            next()
+        }
     }
 
     override fun onServiceConnected() = input.attach(this)
@@ -89,6 +123,10 @@ class RemoteInputService : AccessibilityService() {
 
     fun run(input: PointerInput) {
         when (input.action) {
+            "touch_down", "touch_move", "touch_up", "touch_cancel" -> {
+                live.add(input.action, input.x, input.y, input.durationMs.toLong())
+                if (!isBusy) next()
+            }
             "tap" -> touch(input, duration = 40)
             "long_press" -> touch(input, duration = 700)
             "swipe", "scroll" -> touch(input, input.durationMs.toLong().coerceIn(40, 5000), moves = true)
@@ -110,21 +148,49 @@ class RemoteInputService : AccessibilityService() {
         .adjustSuggestedStreamVolume(direction, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
 
     private fun touch(input: PointerInput, duration: Long, moves: Boolean = false) {
-        val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        fun x(part: Float) = part.coerceIn(0f, 1f) * (bounds.width() - 1)
-        fun y(part: Float) = part.coerceIn(0f, 1f) * (bounds.height() - 1)
-        val path = Path().apply {
-            moveTo(x(input.x), y(input.y))
-            if (moves) lineTo(x(input.toX), y(input.toY))
-        }
+        val path = if (moves) path(input.x, input.y, input.toX, input.toY) else path(input.x, input.y, input.x, input.y)
         // Old movements are useless when the device cannot keep up.
-        if (waiting.size >= MAX_WAITING) return
+        if (waiting.size >= MAX_WAITING || live.isActive) return
         waiting += GestureDescription.Builder().addStroke(StrokeDescription(path, 0, duration)).build()
         if (!isBusy) next()
     }
 
+    private fun path(x: Float, y: Float, toX: Float, toY: Float): Path {
+        val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        fun across(part: Float) = part.coerceIn(0f, 1f) * (bounds.width() - 1)
+        fun down(part: Float) = part.coerceIn(0f, 1f) * (bounds.height() - 1)
+        return Path().apply {
+            moveTo(across(x), down(y))
+            if (x != toX || y != toY) lineTo(across(toX), down(toY))
+        }
+    }
+
+    /** The finger of the other device is no longer there. */
+    fun release() {
+        live.release()
+        if (!isBusy) next()
+    }
+
+    /** Continues a live touch. Returns whether something is under way now. */
+    private fun continueTouch(): Boolean {
+        val step = live.next() ?: return false
+        val path = path(step.fromX, step.fromY, step.toX, step.toY)
+        val before = stroke
+        val next = if (step.isFirst || before == null) {
+            StrokeDescription(path, 0, step.durationMs, !step.isLast)
+        } else {
+            before.continueStroke(path, 0, step.durationMs, !step.isLast)
+        }
+        stroke = next.takeIf { !step.isLast }
+        val isUnderWay = dispatchGesture(GestureDescription.Builder().addStroke(next).build(), callback, null)
+        if (!isUnderWay) live.cancelled()
+        return isUnderWay
+    }
+
     /** A new gesture would cancel the running one, so they wait for each other. */
     private fun next() {
+        isBusy = continueTouch()
+        if (isBusy || live.isActive) return
         while (true) {
             val gesture = waiting.removeFirstOrNull()
             isBusy = gesture != null && dispatchGesture(gesture, callback, null)
