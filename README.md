@@ -26,11 +26,11 @@ to device, and nothing passes through a server.
 | | |
 | --- | --- |
 | 📁 **Files** | Send files and whole folders in every direction. Interrupted transfers continue. Look through another device, and keep folders in step. |
-| 📞 **Calls** | See who is calling, answer, decline and start calls of your phone from a PC or tablet, with contacts and recent calls. |
+| 📞 **Calls** | See who is calling, answer, decline and start calls of your phone from a PC or tablet, with contacts and recent calls. A small card keeps the running call in sight. |
 | 💬 **Messages and notifications** | Read and write text messages, answer and dismiss notifications. |
-| 🖥️ **Screens and cameras** | See and control the screen of a phone, open a single app, use its camera. |
+| 🖥️ **Screens and cameras** | See and control the screen of a phone, open a single app. Use the camera of any device from afar, with photos and videos. |
 | 🖱️ **Control the PC** | The phone becomes a touchpad, keyboard, slide remote and drawing pad, or starts commands that you have set up. |
-| 🎧 **Sound** | Hear one device on another, control music, move headphones between devices. |
+| 🎧 **Sound** | Play the sound of one device on another, in high resolution over Wi-Fi. Use the PC as a Bluetooth speaker. Control music, move headphones between devices. |
 | 📋 **Clipboard** | Copy on one device, paste on another. |
 | 🔔 **Find and wake** | Let a lost device ring, even when it sleeps. |
 
@@ -46,16 +46,16 @@ causes, and offers a button that fixes it.
 
 ## Download
 
-**Version 0.3.0** · an early version, see [what has been tested](docs/FEATURES.md#what-has-been-tested)
+**Version 0.4.0** · an early version, see [what has been tested](docs/FEATURES.md#what-has-been-tested)
 
 | System | File | Needs |
 | --- | --- | --- |
-| **Android** | [EcoLink-0.3.0-android.apk](releases/EcoLink-0.3.0-android.apk) | Android 15 or later, 64-bit ARM |
-| **Windows** | [EcoLink-0.3.0-win-x64.exe](releases/EcoLink-0.3.0-win-x64.exe) | Windows 11, Intel or AMD |
-| **Windows on ARM** | [EcoLink-0.3.0-win-arm64.exe](releases/EcoLink-0.3.0-win-arm64.exe) | Windows 11 on ARM. *Built and checked, but not yet started on a real device* |
-| **Linux** (Ubuntu, Debian, Mint …) | [EcoLink-0.3.0-linux-x64.deb](releases/EcoLink-0.3.0-linux-x64.deb) | Ubuntu 20.04, Debian 11 or later, Intel or AMD |
-| **Linux** (others) | [EcoLink-0.3.0-linux-x64.tar.gz](releases/EcoLink-0.3.0-linux-x64.tar.gz) | glibc 2.31 or later, Intel or AMD |
-| **Linux on ARM** | [.deb](releases/EcoLink-0.3.0-linux-arm64.deb) · [.tar.gz](releases/EcoLink-0.3.0-linux-arm64.tar.gz) | The same, 64-bit ARM. *Not yet started on a real device* |
+| **Android** | [EcoLink-0.4.0-android.apk](releases/EcoLink-0.4.0-android.apk) | Android 15 or later, 64-bit ARM |
+| **Windows** | [EcoLink-0.4.0-win-x64.exe](releases/EcoLink-0.4.0-win-x64.exe) | Windows 11, Intel or AMD |
+| **Windows on ARM** | [EcoLink-0.4.0-win-arm64.exe](releases/EcoLink-0.4.0-win-arm64.exe) | Windows 11 on ARM. *Built and checked, but not yet started on a real device* |
+| **Linux** (Ubuntu, Debian, Mint …) | [EcoLink-0.4.0-linux-x64.deb](releases/EcoLink-0.4.0-linux-x64.deb) | Ubuntu 20.04, Debian 11 or later, Intel or AMD |
+| **Linux** (others) | [EcoLink-0.4.0-linux-x64.tar.gz](releases/EcoLink-0.4.0-linux-x64.tar.gz) | glibc 2.31 or later, Intel or AMD |
+| **Linux on ARM** | [.deb](releases/EcoLink-0.4.0-linux-arm64.deb) · [.tar.gz](releases/EcoLink-0.4.0-linux-arm64.tar.gz) | The same, 64-bit ARM. *Not yet started on a real device* |
 
 Not sure which one? Nearly every PC needs the file with **x64**. The [installation guide](docs/INSTALL.md) shows each step and
 the warnings you will see. Checksums: [SHA256SUMS.txt](releases/SHA256SUMS.txt)

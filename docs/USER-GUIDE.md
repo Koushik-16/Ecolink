@@ -64,7 +64,7 @@ effects**) or on your phone.
 - **Hotspot:** turn on the hotspot of any device, PC, tablet or phone, and join it with the others. Mobile data can stay off.
 - **Two networks:** if some devices are on the Wi-Fi and others on a hotspot, a device that reaches both connects them.
 - **Bluetooth:** pair the devices once in the Bluetooth settings of the system too. Then calls, messages, notifications, the clipboard
-  and files up to 20 MB work without any network. Live pictures and sound need Wi-Fi. Not available on Linux.
+  and files up to 20 MB work without any network, and sound in lower quality. Live pictures need Wi-Fi. Not available on Linux.
 
 You do not have to choose. EcoLink takes the fastest way, and changes when a better one appears.
 
@@ -80,7 +80,8 @@ You do not have to choose. EcoLink takes the fastest way, and changes when a bet
 | keep a folder in step | **Files > Sync a folder** on the PC. New and changed files are copied by themselves; nothing is ever deleted |
 | choose where files arrive | **Settings > Save received files in** |
 
-An interrupted transfer continues by itself, also after a restart. Pause, continue and cancel it under **Transfers**.
+An interrupted transfer continues by itself, also after a restart. Under **Transfers** you see its speed and the time that is left, and can
+pause, continue and cancel it.
 
 > [!NOTE]
 > A program that another device has sent is not started with a click: EcoLink only shows it in its folder. Windows also treats
@@ -94,7 +95,13 @@ An interrupted transfer continues by itself, also after a restart. Pause, contin
 </p>
 
 Your PC and tablets can show who is calling, answer, decline, and start calls. **You talk on the phone**, or with the
-headphones that are connected to it.
+headphones that are connected to it. Only a Linux PC can also be the microphone and speaker itself; see
+[Limitations](LIMITATIONS.md#calls) for the reasons.
+
+While a call runs, a small card stays on top of all windows, with buttons to end, mute, hold and **transfer** it. Drag the card to where it does
+not disturb you. You can turn it off in the settings.
+
+<p align="center"><img src="images/windows-call.png" width="45%" alt="The small card during a call: hold, end, mute and transfer"></p>
 
 1. On the phone, open **EcoLink > Settings > Calls** and allow **Calls from your other devices**.
 2. Allow **Contact names** too, and **Recent calls**, if you want to see them on your other devices.
@@ -116,10 +123,19 @@ settings.
 
 ## Screens and cameras
 
+<p align="center"><img src="images/windows-camera.png" width="30%" alt="The camera of a phone on Windows while a video is recorded. The picture is a test picture"></p>
+
 - **Mirror screen:** open the phone and choose **Mirror screen**. Android asks on the phone each time; choose the whole screen or one app.
 - **Control it** with mouse and keyboard: once, turn on **Settings > Remote control** in EcoLink on the phone.
 - **Open an app:** the page of the phone lists its apps. A click opens one there and shows it here.
-- **Camera:** choose **Camera** for a live picture, or **Take a photo** to get one as a file.
+- **Camera:** choose **Camera** for a live picture. Below it you find photo, video, the other cameras, light and zoom, and under the camera
+  settings brightness, white balance and flash. Tap the picture to focus there. Photos and videos arrive like received files.
+- **The camera or microphone of a PC** can be used in the same way from a phone, a tablet or another PC. The PC asks its user each time,
+  in a notification and in the window of EcoLink:
+  **Allow once**, **Always allow** or **Do not allow**. While somebody uses it, EcoLink says so at the bottom of its window, with a button to stop it.
+
+- **Several pictures at once** on Android: when you leave a picture, for example to open another one, it goes on in a small window that you can
+  drag. Close it there, or tap it to make it large again.
 
 ## Control the PC from the phone
 
@@ -134,6 +150,12 @@ up on the PC under **Settings > Commands**. The phone sees only their names.
 ## Sound, music and headphones
 
 - **Sound:** choose **Sound** on the page of a device to hear it here. EcoLink chooses speaker and microphone so that there is no echo.
+- **The other way round:** in the same place, play the sound of this device on the other one. Over Wi-Fi it is sent uncompressed, and in high
+  resolution if both can do it. Without Wi-Fi it goes compressed over Bluetooth.
+- **The phone plays too?** Usually it is silent while the other device plays. Some phones, for example of vivo, do not let apps do that.
+  EcoLink then tells you to press volume down until the phone is silent. The other device keeps playing.
+- **A PC as Bluetooth speaker:** pair the phone with the PC in the Bluetooth settings of both. Then turn on **Use this PC as its Bluetooth speaker** in
+  the same place. This is best for videos, because the phone keeps picture and sound together.
 - **Music:** see what plays on another device, and pause or skip it.
 - **Headphones:** if your Bluetooth headphones are connected to another device, EcoLink offers to send the sound there.
 
@@ -164,7 +186,7 @@ Any number of PCs and up to 15 devices altogether can be connected, Windows and 
 2. On the second PC, choose **Pair a device > Connect to another PC**. Scan the code with its camera, or copy the code of the first PC and
    paste it.
 
-All devices need version 0.3.0. The first PC then introduces the new one to your phones and tablets, so that you do not have to scan
+All devices need version 0.3.0 or later. The first PC then introduces the new one to your phones and tablets, so that you do not have to scan
 again. A third PC works in the same way.
 
 ## When something does not work

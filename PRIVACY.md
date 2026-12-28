@@ -4,7 +4,7 @@
 
 <img src="docs/images/private.svg" width="100%" alt="Data goes only from one of your devices to another, encrypted from end to end">
 
-*EcoLink 0.3 for Android, Windows and Linux. Last changed: 27 December 2026.*
+*EcoLink 0.4 for Android, Windows and Linux. Last changed: 28 December 2026.*
 
 **In short: EcoLink collects nothing. There is no account, no server of ours, no advertising and no statistics. Your
 data goes only from one of your own paired devices to another, encrypted.**
@@ -39,7 +39,8 @@ Only between devices that you have paired by QR code, or that your own PCs have 
 | Contacts, recent calls, blocked numbers, current calls | After you allow calls, contacts and recent calls, each on its own | No |
 | Text messages with their pictures, names of the SIM cards | After you allow text messages (direct download only) | No |
 | Names and icons of installed apps | When the list of apps is opened | No |
-| Screen, camera, microphone, sound | Only while you share it. Android shows this at all times | No |
+| Screen, camera, microphone, sound | Only while you share it. Android shows this at all times. A PC asks its user before it shares camera or microphone, and shows who uses them | No |
+| Photos and videos taken with the camera of another device | When you press the button while its camera is shared | Yes, as files. A PC whose camera was used keeps a copy in the folder `Camera` of the received files, so that its user can see them |
 
 "No" means: kept in memory while it is needed, and never written to storage by EcoLink on Android. The Windows app
 is described [below](#what-is-stored-on-the-windows-pc), and [the Linux app](#what-is-stored-on-the-linux-pc) too.
@@ -110,7 +111,7 @@ Each one is optional unless marked. Without it only that feature is missing.
 | Text messages (direct download only) | Reading and sending texts from your other devices, with the SIM card you choose |
 | Access to notifications | Showing and answering them on other devices, music controls |
 | Do not disturb | Switching it on and off from another device |
-| Display over other apps | Opening an app or the camera here from another device |
+| Display over other apps | Opening an app or the camera here from another device, the movable card of a running call |
 | Accessibility (direct download only) | Mouse and keyboard of the PC, only while you share the screen with it. EcoLink does not read other apps with it |
 
 ## Your choices

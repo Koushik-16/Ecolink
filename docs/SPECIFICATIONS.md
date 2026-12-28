@@ -51,7 +51,9 @@ Group: up to 15 devices, with any number of PCs. This is what is tested, not a h
 | Unfinished files | Deleted after 14 days |
 | Live pictures | H.265, AV1, H.264, VP9, VP8: the first one that the receiver can decode and the sender can encode in hardware |
 | Live pictures on Linux | H.265 and H.264, decoded by FFmpeg |
-| Live sound | Uncompressed PCM |
+| Live sound | Uncompressed PCM with 16 or 24 bit, 48 or 96 kHz. Over Bluetooth Opus with 128 kbit/s |
+| Live camera of a PC | H.264, up to 1920 × 1080 |
+| Live touch | At most 125 positions of the finger in a second; the last one always arrives |
 | Shared clipboard | Text, formatted text, and pictures up to 12 megapixels and 10 MB |
 
 ## Built with

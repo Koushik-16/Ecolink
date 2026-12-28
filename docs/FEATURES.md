@@ -17,6 +17,11 @@ Features need the permission that belongs to them; see [Data and privacy](../PRI
 | Text messages of a phone | ✅ | ✅ | ✅ |
 | See and control the screen of an Android device | ✅ ² | ✅ | ✅ |
 | Hear another device, control its music | ✅ | ✅ | ✅ |
+| Play the sound of this device on another one, in high resolution over Wi-Fi or compressed over Bluetooth | ✅ | ✅ | ✅ ⁵ |
+| Be a Bluetooth speaker for a phone, also without EcoLink on the phone | – ⁶ | ✅ | ✅ |
+| Use and control the camera of another device, with photos and videos | ✅ | ✅ | ✅ |
+| Share the own camera and microphone | ✅ | ✅ | ✅ |
+| Be speaker and microphone of a phone call | – ⁶ | – ⁶ | ✅ ⁷ |
 | Be controlled: touchpad, keyboard, commands, volume | – | ✅ | ✅ ³ |
 | Show its own notifications on other devices | ✅ | ✅ | – |
 | Files of a phone in the file manager | – | ✅ | – |
@@ -25,7 +30,8 @@ Features need the permission that belongs to them; see [Data and privacy](../PRI
 | Switch features on and off, notices with solutions, connection map | ✅ | ✅ | ✅ |
 
 ¹ Sending needs a tap, because Android lets no app read the clipboard in the background. ² Seeing yes; control needs a PC.
-³ The desktop must allow it: GNOME and KDE Plasma do. ⁴ Moves the sound, not the headphones.
+³ The desktop must allow it: GNOME and KDE Plasma do. ⁴ Moves the sound, not the headphones. ⁵ Over Wi-Fi only.
+⁶ The system does not allow it to an app. ⁷ Over Bluetooth, if the sound server supports it.
 
 ## Devices
 
@@ -56,6 +62,7 @@ Features need the permission that belongs to them; see [Data and privacy](../PRI
 - Continues after an interruption, and waits for a device that is away.
 - Look through photos, videos, music and chosen folders of another device, with previews and a gallery.
 - Choose the folder for received files.
+- See the speed and the time that is left, for each file and for all together.
 - Ask the phone to take a photo; it arrives as a file.
 - On Windows: files of a device in Windows Explorer (read only), and **Send to > EcoLink**. Both are off at first.
 - Web links that a device sends open in the browser of the PC.
@@ -67,7 +74,10 @@ From the PC or another Android device:
 
 - See who is calling; answer, decline, end, hold, mute, and use the number keys.
 - Start calls from the contacts and recent calls of the phone, with a choice of SIM card.
-- Move the control of a running call to another device.
+- Move the control of a running call to another device. The device that answers is the one you use: all others stop ringing, and no other
+  device plays what is said in the room.
+- The running call stays in a small card on top of everything. Drag it to any place; it appears there again.
+- See the name of the caller, also if only another one of your phones knows the number.
 
 EcoLink can also be the phone app of an Android phone:
 
@@ -88,9 +98,13 @@ EcoLink can also be the phone app of an Android phone:
 ## Screens, cameras and control
 
 - See the screen of an Android device on the PC or on another Android device.
+- Several pictures at once: on Android, a picture goes on in a small window that you can drag while you open another one.
 - Open a single app of the phone from the other device.
-- Use the phone's camera from afar.
-- Control the shared screen with the PC's mouse and keyboard (edition from this repository).
+- Use the cameras of another device from afar, those of a PC too: choose the lens, zoom, focus by a tap, brightness, white balance,
+  light and flash.
+- Take photos and record videos with sound there. They arrive here like any other file, in the quality of that camera.
+- Control the shared screen with the PC's mouse and keyboard (edition from this repository). The device feels every movement of
+  the finger at once, also slow drags and flings.
 
 ## Control the PC from a phone or tablet
 
@@ -105,7 +119,10 @@ Off until the user of the PC allows it for that device.
 
 ## Sound and headphones
 
-- Hear the sound or the microphone of another device.
+- Hear the sound or the microphone of another device, or send your own sound to any other device, to several at the same time.
+- High resolution over Wi-Fi: uncompressed, up to 24 bit and 96 kHz. Over Bluetooth, the sound is compressed with Opus, and it changes
+  between the two by itself.
+- A Windows or Linux PC can be a real Bluetooth speaker of a phone. Videos stay in step with their picture.
 - Speaker and microphone are chosen so that devices next to each other make no echo.
 - One pair of Bluetooth headphones for all: EcoLink offers to send the sound to the device that has them. A Windows PC can
   also release and connect them by itself.
@@ -122,14 +139,15 @@ Off until the user of the PC allows it for that device.
 
 ## What has been tested
 
-EcoLink is young. This is the honest state of version 0.3.0:
+EcoLink is young. This is the honest state of version 0.4.0:
 
 | Automatic tests | |
 | --- | --- |
 | Shared core: pairing, connecting, transfers, Bluetooth link, several PCs, ways through other devices, changes of the way under load, 15 devices that all come back at once, strangers in the network, encrypted database | 95 tests |
-| PC apps: files, folders, clipboard, messages, calls with two phones, several PCs, switches, notices, control of the PC, damaged and hostile data | 118 tests on Windows, 116 of them also on Linux |
-| Linux app: each page and its services | 10 tests |
-| Android app: logic and screens, each screen in six sizes from a small phone to a tablet, also with 14 other devices | 370 tests in each of its two editions |
+| PC apps: files, folders, clipboard, messages, calls with two phones, several PCs, switches, notices, control of the PC, live sound and camera, short breaks, damaged and hostile data | 140 tests on Windows, 138 of them also on Linux |
+| Two phones and a PC with screens, cameras, sound, microphones, files, touch and a call at the same time, and many features while connections break | 2 of these tests |
+| Linux app: each page and its services, the camera with a made-up picture | 18 tests |
+| Android app: logic and screens, each screen in six sizes from a small phone to a tablet, also with 14 other devices | 410 tests |
 
 | Tried on real devices | |
 | --- | --- |
@@ -141,6 +159,13 @@ EcoLink is young. This is the honest state of version 0.3.0:
 | 100 MB from the vivo to the tablet with 0.3.0, over a hotspot: complete and unchanged | ✅ |
 | Turning features off and on with 0.3.0: the other device shows it at once | ✅ |
 | Recent calls, conversations, photos and videos with previews, the screen of a phone on the tablet | ✅ |
+| 0.4.0, camera of the vivo on the tablet: changing 8 times between back and front, a photo (6 MB, 3 seconds), a video with sound (26 MB, 4 seconds) | ✅ |
+| 0.4.0, at the same time: screen, camera and sound of the vivo on the tablet, and a file of 100 MB with 9.3 MB/s, complete and unchanged | ✅ On a 5 GHz hotspot |
+| 0.4.0, a song from the storage of the vivo on the tablet, and from the tablet on the vivo | ✅ With 48 kHz. Nobody has judged the quality yet |
+| 0.4.0, Wi-Fi gone during a song: it went on over Bluetooth after 5 seconds, and over Wi-Fi again without a gap | ✅ |
+| 0.4.0, from the tablet to the vivo at the same time: a song and a file of 100 MB, complete and unchanged | ✅ With weak Wi-Fi: 0.7 MB/s, as fast as a copy without EcoLink |
+| 0.4.0, camera of the tablet on the vivo: back, front and a photo | ✅ |
+| 0.4.0, touching the mirrored screen: it follows the finger while it moves | ✅ |
 | Staying connected while locked | ✅ 3 minutes with a cable attached. A long test on battery is still open |
 | Windows and Linux together, 100 MB in both directions at once, restart of each side, and Linux with version 0.2.2 | ✅ On one computer, with Linux inside WSL 2. **Not yet on a separate Linux PC** |
 
@@ -149,8 +174,9 @@ EcoLink is young. This is the honest state of version 0.3.0:
 | **Windows on ARM and Linux on ARM** | Built, and every file checked for the right processor. **Never started**, because no such PC was here |
 | Several PCs with phones and tablets | Automatic tests only |
 | Hotspot of a tablet | Automatic tests only |
-| Calls, conferences, reminders, text messages, remote control, sharing headphones, Bluetooth link between real devices | Written and tested automatically where possible |
-| Windows: files in Explorer, commands, volume, input from a phone | With a simulated phone |
+| Calls, conferences, reminders, text messages, remote control, sharing headphones | Written and tested automatically where possible |
+| Windows: camera window with photo, video and other cameras, card during calls, speed of transfers, files in Explorer, commands, volume, input from a phone | With a simulated phone |
+| New in 0.4.0: sound with 96 kHz, a PC as Bluetooth speaker, the camera and microphone of a PC, sharing a microphone, a Linux PC as headset for calls, the card during calls on a phone, and everything new between a phone and a real PC | Written and tested automatically where possible. **Not yet tried** on real devices |
 | Windows: pen, sleep and shut down by command, locking when a device leaves, notifications of the PC | Written only |
 
 If something fails, please [open an issue](https://github.com/Koushik-16/Ecolink/issues) without personal data.
